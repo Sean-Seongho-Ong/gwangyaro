@@ -160,7 +160,7 @@ function dismount() { const e = ride; if (!e) return; ride = null; const a = pl.
 function rideDraw() {
   if (!playing || ride.p !== lead()) return dismount(); const e = ride, g = pl.mesh, m = e.mesh, q = PETS[e.k], ry = g.rotation.y, sz = BEASTS[e.k].size; e.x = pl.x; e.z = pl.z; e.dir = pl.dir; m.visible = true; m.position.copy(g.position); m.rotation.set(0, ry, 0); m.scale.setScalar(BEASTS[e.k].size); pose(m, clock * 1.25, pl.mv * .95);
   g.position.x += Math.sin(ry) * q.seat * sz; g.position.z += Math.cos(ry) * q.seat * sz; g.position.y += (backOf(e.k) + m.body.position.y) * sz - .5; g.rotation.x = 0; g.body.position.y = .8; g.body.rotation.x = .1;
-  g.legs.forEach((l, i) => { l.rotation.x = -.75; l.rotation.z = i ? .62 : -.62; }); g.arms.forEach((a, i) => { if (pl.torch.visible && !i) return; a.rotation.x = -.85 + Math.sin(clock * 11) * .06 * pl.mv; a.rotation.z = i ? -.12 : .12; });
+  g.legs.forEach((l, i) => { l.rotation.x = -.95; l.rotation.z = i ? .62 : -.62; l.position.y = .82; g.shin[i].rotation.x = .85; g.foot[i].rotation.x = -.15; }); g.body.rotation.y = 0; g.chest.rotation.set(.04, 0, 0); g.arms.forEach((a, i) => { if (pl.torch.visible && !i) return; bendArm(g, i, -.45 + Math.sin(clock * 11) * .06 * pl.mv, -.75); a.rotation.z = i ? -.12 : .12; });
 }
 
 // ---- 화면: 신뢰 막대, 단추, 마을 창

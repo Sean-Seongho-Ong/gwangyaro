@@ -62,11 +62,11 @@ function struck(e, w, crit) {
 { const craft0 = craft; craft = r => { const fresh = ITEMS[r.id].dmg && !(S.dur[r.id] > 0) && !craftBlock(r) && ['club', 'blade', 'tidespear', 'nightspear'].includes(r.id); craft0(r); if (fresh) { S.weapon = r.id; hold(); } }; } // 새로 만든 무기는 바로 든다
 // 손에 든 모습: 쌍칼은 왼손에도 하나 든다
 const GRIP = { club: [.72, .42], blade: [.7, .32], tidespear: [.72, .35] }; let offKnife, glint, side = 0;
-{ const show0 = show; show = id => { const g = GRIP[id]; if (g && !held[id]) { held[id] = mesh(id === 'blade' ? FEATHER_KNIFE : ITEMS[id].m); held[id].scale.setScalar(g[0]); held[id].position.y = g[1]; held[id].visible = false; pl.mesh.hand.add(held[id]); if (id === 'blade') { offKnife = mesh(FEATHER_KNIFE); offKnife.scale.setScalar(.7); const h = new THREE.Group(); h.position.copy(pl.mesh.hand.position); h.rotation.x = 1.35; offKnife.position.y = .32; offKnife.rotation.y = Math.PI; h.add(offKnife); pl.mesh.arms[0].add(h); } } show0(id); }; }
+{ const show0 = show; show = id => { const g = GRIP[id]; if (g && !held[id]) { held[id] = mesh(id === 'blade' ? FEATHER_KNIFE : ITEMS[id].m); held[id].scale.setScalar(g[0]); held[id].position.y = g[1]; held[id].visible = false; pl.mesh.hand.add(held[id]); if (id === 'blade') { offKnife = mesh(FEATHER_KNIFE); offKnife.scale.setScalar(.7); const h = new THREE.Group(); h.position.copy(pl.mesh.hand.position); h.rotation.x = 1.35; offKnife.position.y = .32; offKnife.rotation.y = Math.PI; h.add(offKnife); pl.mesh.fore[0].add(h); } } show0(id); }; }
 function armsDraw() {
   const k = heldNow, u = k && S.up[k] || 0, A = pl.mesh.arms, q = clamp(pl.swing / (ITEMS[k]?.sw || .3), 0, 1);
   if (offKnife) offKnife.visible = k === 'blade' && !pl.torch.visible;
-  if (q > 0 && k === 'club') { A[0].rotation.x = A[1].rotation.x = -3 * Math.sqrt(q) - .15; A[0].rotation.z = .35; A[1].rotation.z = -.2; } else if (q > 0 && k === 'blade' && side && !pl.torch.visible) { A[1].rotation.x = -.4; A[0].rotation.x = -2.4 * q - .2; }
+  if (q > 0 && k === 'club') { for (const i of [0, 1]) bendArm(pl.mesh, i, -2.6 * Math.sqrt(q) - .3, -.7); A[0].rotation.z = .42; A[1].rotation.z = -.2; } else if (q > 0 && k === 'blade' && side && !pl.torch.visible) { bendArm(pl.mesh, 1, -.3, -.4); bendArm(pl.mesh, 0, -2.1 * q - .2, -.35 - .6 * q); }
   if (u >= 3 && !glint) { glint = glow(0xffffff, 1, .5); pl.mesh.hand.add(glint); }
   if (glint) { glint.visible = u >= 3; if (u >= 3) { const t = still ? .6 : .45 + .55 * Math.pow(.5 + .5 * Math.sin(clock * 2.4), 6); glint.position.y = ITEMS[k].tip || 1; glint.material.color.setHex(u >= 5 ? 0x7dffe8 : 0xffe0a0); glint.material.opacity = t * (u >= 5 ? .6 : .4); glint.scale.setScalar(u >= 5 ? .95 : .7); } }
 }

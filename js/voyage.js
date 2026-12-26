@@ -85,7 +85,7 @@ const steam = [];
 function boatDraw(dt) {
   sailZoom = lerp(sailZoom, sail && playing ? 1 : 0, Math.min(1, dt * 1.5)); const b = mine(), m = b && bMesh.get(b); if (m) { const v = b === sail ? sailV / 13 : 0; m.position.set(b.x, seaAt(b.x, b.z) + Math.sin(clock * 1.3) * .07, b.z); m.rotation.set(Math.sin(clock * 1.1) * .025 - v * .04, b.ry, Math.sin(clock * .9 + 1) * .04, 'YXZ'); }
   const p = lead(), e = p && mates.get(p); if (e && sail) { e.mesh.visible = false; Object.assign(e, { x: pl.x, z: pl.z, stuck: 0 }); }
-  if (sail && playing) { const g = pl.mesh, s0 = Math.sin(b.ry), c0 = Math.cos(b.ry); pose(g, clock, 0); g.position.set(b.x - s0 * 1.75, seaAt(b.x, b.z) + .7 + Math.sin(clock * 1.3) * .07, b.z - c0 * 1.75); g.rotation.set(0, b.ry, 0); g.arms[1].rotation.x = -.7; g.arms[0].rotation.x = -.35; }
+  if (sail && playing) { const g = pl.mesh, s0 = Math.sin(b.ry), c0 = Math.cos(b.ry); pose(g, clock, 0); g.position.set(b.x - s0 * 1.75, seaAt(b.x, b.z) + .7 + Math.sin(clock * 1.3) * .07, b.z - c0 * 1.75); g.rotation.set(0, b.ry, 0); bendArm(g, 1, -.45, -.55); bendArm(g, 0, -.2, -.4); }
   if (eastOpen && !steam.length) for (let i = 0; i < 9; i++) { const q = glow(0xffffff, 3, .16); q.material.blending = THREE.NormalBlending; q.off = i / 9; scene.add(q); steam.push(q); }
   for (const [i, q] of steam.entries()) { const t = (clock * (still ? .02 : .09) + q.off) % 1, a = i * 2.4; q.visible = landAt(pl.x) === 1; q.position.set(EAST.x + POOL.x + Math.cos(a) * (1 + i * .45), t * 4.5, POOL.z + Math.sin(a) * (1 + i * .45)); q.scale.setScalar(2 + t * 3); q.material.opacity = Math.sin(t * 3.14) * .2; }
 }

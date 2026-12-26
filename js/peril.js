@@ -92,7 +92,7 @@ function perilDraw(dt, title) {
 }
 const beam2 = beam.clone(); beam2.visible = false; scene.add(beam2);
 // 숨가리개는 얼굴에 쓴다
-const veil = (() => { const m = mesh([L([0xf3e6cf, 0xfffaf0, 0xf3e6cf], [[0, .03, .05, .1, .1], [0, .08, .1, .175, .155], [0, .16, .1, .19, .165], [0, .19, .06, .17, .16]], { seg: 14 }), L([0x2f8f8d, 0x2f8f8d, 0x2f8f8d], [[0, .15, 0, .2, .21], [0, .165, 0, .225, .235], [0, .18, 0, .215, .225]], { seg: 14, sub: 2 }), c(.045, .045, .03, 10, 0x6fae4f, 0, .1, .262, 1.57)]); m.scale.y = .8; m.visible = false; pl.mesh.head.add(m); return m; })();
+const veil = (() => { const m = mesh([L([0xf3e6cf, 0xfffaf0, 0xf3e6cf], [[0, .03, .05, .1, .1], [0, .08, .1, .175, .155], [0, .16, .1, .19, .165], [0, .19, .06, .17, .16]], { seg: 14 }), L([0x2f8f8d, 0x2f8f8d, 0x2f8f8d], [[0, .15, 0, .2, .21], [0, .165, 0, .225, .235], [0, .18, 0, .215, .225]], { seg: 14, sub: 2 }), c(.045, .045, .03, 10, 0x6fae4f, 0, .1, .262, 1.57)]); m.scale.set(.84, .62, .92); m.position.y = .058; m.visible = false; pl.mesh.head.add(m); return m; })();
 // 지도에 겹칠 낮은 땅: 안개가 오면 잠기는 곳
 let lowImg = null, lowTop = -1; function lowMap() { const top = fogNow().wet ? 3.8 : 3.3; if (lowTop === top) return lowImg; lowTop = top; const N = 96, c = document.createElement('canvas'), g = c.getContext('2d'), d = g.createImageData(N, N); c.width = c.height = N; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = EAST.x + ((i + .5) / N - .5) * SIZE, z = ((j + .5) / N - .5) * SIZE, h = height(x, z), k = (j * N + i) * 4; if (h > -.1 && h < top && !isPool(x, z)) { d.data[k] = 150; d.data[k + 1] = 190; d.data[k + 2] = 30; d.data[k + 3] = 125; } } g.putImageData(d, 0, 0); return lowImg = c; }
 // 화면: 독기 막대와 재해 알림

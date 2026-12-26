@@ -80,7 +80,7 @@ function merge(parts, ao = 0) {
 // 모든 재질이 함께 쓰는 값: 시간, 가장자리 빛, 주인공 위치(앞을 가리는 잎을 걷어 낸다)
 const FX = { time: { value: 0 }, rim: { value: new THREE.Color(.3, .4, .4) }, hero: { value: new THREE.Vector3(0, 0, -30) }, wind: { value: 1 }, snow: { value: 0 } };
 const RIM = 'float rimF = pow(1. - saturate(dot(normalize(vViewPosition), normal)), 3.); outgoingLight += rim * rimF * (.35 + diffuseColor.rgb);\n';
-function patch(m, { sway = 0, soft = 0, veil = 0, dry = 0, land = 0 } = {}) {
+function patch(m, { sway = 0, soft = 0, veil = 0, dry = 0, land = 0, bend = 0 } = {}) {
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, FX); sh.vertexShader = 'uniform float time, wind;\n' + sh.vertexShader; sh.fragmentShader = 'uniform vec3 rim, hero; uniform float snow;\n' + sh.fragmentShader;
     // 눈: 위를 보는 면에 쌓인다. 주인공 몸에는 쌓이지 않는다
@@ -94,9 +94,9 @@ function patch(m, { sway = 0, soft = 0, veil = 0, dry = 0, land = 0 } = {}) {
     if (soft) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 geometryNormal = normal;');
     if (veil) sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
       { float vz = vViewPosition.z, hz = -hero.z; if (vz < hz - 1.2) { float r = distance(-vViewPosition.xy * hz / vz, hero.xy); if (r < 1.5 || (r < 2.5 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.) < 1.)) discard; } }`);
-    if (!soft) sh.fragmentShader = sh.fragmentShader.replace('gl_FragColor = vec4( outgoingLight', RIM + 'gl_FragColor = vec4( outgoingLight');
+    if (!soft) sh.fragmentShader = sh.fragmentShader.replace('gl_FragColor = vec4( outgoingLight', (bend ? RIM.replace('* rimF *', '* rimF * smoothstep(-.12, .1, dot(normalize(vViewPosition), normal)) *') : RIM) + 'gl_FragColor = vec4( outgoingLight');
   };
-  m.customProgramCacheKey = () => `k${sway}${soft}${veil}${dry}`; return m;
+  m.customProgramCacheKey = () => `k${sway}${soft}${veil}${dry}${bend}`; return m;
 }
 const phong = o => new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x0a0d0c, shininess: 18, ...o });
 const MAT = patch(phong()), MAT_IN = patch(phong(), { dry: 1 }), TRUNK = patch(phong(), { veil: 1 });
@@ -238,20 +238,11 @@ function makeBeast(k) {
   g.body = add(d.body); g.head = d.head && add(...d.head); g.tail = d.tail && add(...d.tail); g.legs = d.legs.map(l => add(...l));
   g.scale.setScalar(BEASTS[k].size); return g;
 }
-function makeHuman(shirt, hair, pants = 0x3d4f5c, trim = 0xf0e2c4) {
-  const g = new THREE.Group(), skin = 0xe9b48f, dk = 0x4f3626, low = new THREE.Color(shirt).multiplyScalar(.72).getHex(), add = (m, x, y, z) => { const o = mesh(m); o.position.set(x, y, z); g.add(o); return o; };
-  g.body = add([L([low, shirt, shirt], [[0, -.2, 0, .27, .22], [0, -.05, 0, .235, .175], [0, .08, 0, .19, .145], [0, .3, 0, .225, .155], [0, .5, 0, .24, .145], [0, .6, 0, .16, .11], [0, .66, 0, .08, .08], [0, .76, 0, .07, .075, skin]], { seg: 16 }), L([dk, dk, dk], [[0, .02, 0, .222, .172], [0, .05, 0, .225, .175], [0, .09, 0, .215, .168], [0, .12, 0, .2, .155]], { seg: 16, sub: 2 }), b(.07, .07, .03, 0xe2b553, 0, .07, .17), L([trim, trim, trim], [[0, -.215, 0, .272, .222], [0, -.19, 0, .28, .23], [0, -.165, 0, .268, .215]], { seg: 16, sub: 2 }), b(.13, .14, .08, 0x7a5236, .2, .0, .08, 0, .5), b(.05, .5, .02, dk, 0, .33, .158, -.05, 0, .55)], 0, .8, 0);
-  g.head = add([L([skin, skin, skin], [[0, .01, 0, .08, .09], [0, .08, .03, .165, .17], [0, .2, .02, .21, .215], [0, .33, 0, .195, .205], [0, .42, -.01, .1, .11], [0, .45, -.01, .01, .01]], { seg: 16 }), L([hair, hair, hair], [[0, .1, -.14, .13, .1], [0, .2, -.07, .222, .19], [0, .32, -.03, .23, .235], [0, .43, -.02, .15, .17], [0, .49, -.02, .01, .01]], { seg: 14 }), ...[-.13, -.05, .04, .12].map((x, i) => L([hair, hair, hair], [[x * .7, .44, .06, .05, .04], [x, .4, .17, .065, .045], [x * 1.25, .31 - i % 2 * .03, .215, .01, .01]], { seg: 7 })), ...[-1, 1].flatMap(q => [s(.04, skin, q * .21, .19, .01, .6, 1, .9), s(.034, 0x1d2422, q * .082, .2, .212, .85, 1.25, .5), s(.011, 0xffffff, q * .082 + .012, .222, .228), b(.07, .014, .02, hair, q * .082, .268, .215, 0, 0, -q * .12)]), s(.022, 0xd99a78, 0, .15, .232)], 0, 1.5, 0);
-  g.legs = [-.115, .115].map(x => add([L([pants, pants, pants], [[0, .06, 0, .1, .11], [0, -.05, 0, .115, .125], [0, -.35, .015, .085, .095], [0, -.52, 0, .08, .085]]), L([dk, dk, dk], [[0, -.42, 0, .095, .1], [0, -.5, 0, .1, .105], [0, -.66, 0, .078, .09], [0, -.76, .01, .085, .1], [0, -.8, .01, .02, .02]]), L([dk, dk, 0x33241a], [[0, -.77, -.06, .06, .03], [0, -.74, .06, .085, .06], [0, -.76, .17, .07, .035], [0, -.77, .22, .01, .01]], { seg: 10 })], x, .82, 0));
-  g.arms = [-1, 1].map(q => add([L([shirt, shirt, shirt], [[0, .03, 0, .05, .06], [0, -.04, 0, .085, .09], [0, -.2, 0, .078, .082], [0, -.29, .01, .085, .09]]), L([skin, skin, skin], [[0, -.26, .01, .055, .058], [0, -.4, .02, .05, .052], [0, -.52, .04, .042, .046], [0, -.59, .05, .055, .06], [0, -.66, .06, .02, .02]], { seg: 10 }), L([dk, dk, dk], [[0, -.42, .02, .058, .06], [0, -.5, .035, .054, .058]], { seg: 10 })], q * .265, 1.36, 0));
-  g.hand = new THREE.Group(); g.hand.position.set(0, -.58, .06); g.hand.rotation.x = 1.35; g.arms[1].add(g.hand);
-  return g;
-}
 // 걷기·숨쉬기 자세
 function pose(g, t, move) {
+  if (g.arms) return poseHuman(g, t, move); // 사람은 human.js
   g.legs.forEach((l, i) => l.rotation.x = Math.sin(t * 9 + (g.legs.length > 2 ? [0, 3.14, 3.14, 0][i] : i * 3.14)) * .65 * move);
-  g.body.position.y = (g.arms ? .8 : 0) + Math.abs(Math.sin(t * 9)) * .06 * move + Math.sin(t * 2) * .012;
+  g.body.position.y = Math.abs(Math.sin(t * 9)) * .06 * move + Math.sin(t * 2) * .012;
   if (g.tail) g.tail.rotation.y = Math.sin(t * 2.2) * .22;
-  if (g.arms) g.arms.forEach((a, i) => { a.rotation.x = -Math.sin(t * 9 + i * 3.14) * .6 * move; a.rotation.z = (i ? 1 : -1) * .1; });
-  else if (g.head) g.head.rotation.x = Math.sin(t * 1.7) * .05;
+  if (g.head) g.head.rotation.x = Math.sin(t * 1.7) * .05;
 }
