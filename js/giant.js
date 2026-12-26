@@ -119,10 +119,11 @@ let gFor = null, fruitT = 20, lastB = 0;
 function giantStep(dt) {
   if (gFor !== S) { gFor = S; stale = 0; for (const e of giants) { e.quit = null; place(e); } lastB = S.blds.length; fruitT = 20; }
   if (riseK !== 1) return; for (const e of giants) {
-    if (e.gone) { if (!(S.giantBack?.[e.no] > S.t)) place(e); continue; } settle(e); e.mesh.visible = e.far < 62; if (e.dead) { e.mesh.rotation.z = lerp(e.mesh.rotation.z, 1.35, dt * 4); if ((e.t -= dt) < 0) vanish(e); continue; }
+    if (e.gone) { if (!(S.giantBack?.[e.no] > S.t)) place(e); continue; } settle(e); e.mesh.visible = e.far < 62; if (e.dead) { e.mesh.rotation.z = lerp(e.mesh.rotation.z, 1.35, dt * 4); drawBeast(e, dt); if ((e.t -= dt) < 0) vanish(e); continue; }
     if (e.k === 'calf' && tameStep(e, dt, e.far)) continue; e.t -= dt; e.hurt -= dt; e.mad = Math.max(0, e.mad - dt); e.sp = 0;
     if (e.st === 'wind') { if (e.walk) trudge(e, dt); if (e.t <= 0) { land3(e); if (e.walk) { e.walk = 0; e.st = 'idle'; } } } else if (e.st === 'rest') { if (e.t <= 0) e.st = 'idle'; } else (e.k === 'dusk' ? hunterStep : e.k === 'titan' ? titanStep : neckStep)(e, dt);
     settle(e); e.mv = lerp(e.mv, e.sp ? clamp(e.sp / 4, .5, 1.1) : 0, dt * 5); const s0 = Math.sin(e.ph); e.ph += dt * e.mv * (e.k === 'titan' ? 2.6 : e.k === 'dusk' ? 5.4 : 3.2); if (e.mv > .3 && Math.sin(e.ph) * s0 < 0) thud(e, e.k === 'titan' ? 1 : e.k === 'dusk' ? .6 : .4);
+    if (e.far < 62) drawBeast(e, dt); else e.gy = null; // 섬의 생물은 beastStep이 그리지만 거인은 여기서 그려야 보인다
     if (e.far < 40 && !S.seen['g_' + e.k] && e.k !== 'dusk' && e.k !== 'calf' && !pl.under) { S.seen['g_' + e.k] = 1; dirty = true; e.k === 'titan' ? tale('바위메, 걷는 산', '등에 바위와 솔숲을 진 산이 걷고 있습니다. 늘 같은 길로 돌며, 발밑에 있는 것은 무엇이든 밟고 지나갑니다. 지나는 길은 큰 지도에 점선으로 나옵니다. 그 길에는 집을 짓지 마세요. 발이 떨어질 자리의 붉은 원을 피해 때리면 등에서 별쇳돌이 떨어집니다.') : tale('노을목이 무리', '산호숲 위로 긴 목들이 지나갑니다. 순한 생물이라 건드리지 않으면 덤비지 않고, 곁에 있으면 높은 가지의 열매를 떨어뜨려 줍니다. 어린 노을목이에게 물박을 던져 주면 길들일 수도 있습니다.'); }
   }
   if ((fruitT -= dt) < 0) { fruitT = 3; const e = necks.find(e => !e.gone && !e.dead && !(e.mad > 0) && e.far < 10); if (e && !pl.under) { fruitT = 34; const k = Math.random() < .4 ? 'melon' : 'berry'; floatAt(e, '열매를 떨어뜨렸습니다', 'good'); quest('fruit', k, 1); for (let i = 0; i < 2; i++) if (weight() + 1 <= cap()) give(k); } }
