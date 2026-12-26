@@ -117,7 +117,7 @@ const HOME = (() => {
   // ---- 화면에 세우기
   const FADE = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: .42 }), info = new WeakMap(), of = b => info.get(b) || (info.set(b, {}), info.get(b));
   function stand(b, g) { const d = of(b); for (const m of [d.shut, ...Object.values(d.opens || {})]) if (m) { g.remove(m); m.geometry.dispose(); } info.set(b, { g }); g.position.y = baseY(b); of(b).shut = put(b); mow(); }
-  function put(b, lv) { const d = of(b), m = new THREE.Mesh(build(b, lv), lv == null ? MAT : MAT_IN); m.castShadow = m.receiveShadow = true; d.g.add(m); return m; }
+  function put(b, lv) { const d = of(b), m = new THREE.Mesh(build(b, lv), lv == null ? MAT : MAT_IN); m.castShadow = m.receiveShadow = true; d.g.add(inked(m)); return m; }
   const remake = b => { const g = bMesh.get(b); if (g) stand(b, g); pl.nav = null; };
   // 집터의 풀은 뉘어 둔다. 허물면 다시 자란다
   let mown = [];
@@ -125,7 +125,7 @@ const HOME = (() => {
   const occluded = b => { for (let t = .8; t < 15; t += .6) { const x = pl.x, z = pl.z + t * .69; let f = -1; for (const q of b.cells) if (F(q) > f && gapC(q, ...toL(b, x, z)) === 0) f = F(q); if (f >= 0 && t * .78 < Y(f) + 3.6) return true; } return false; };
   // 열어 보일 층. 손보는 중이면 고른 층, 안에 있으면 내가 있는 층
   const shown = b => RM?.b === b ? RM.tab === 'roof' ? null : RM.f : pl.room?.b === b ? pl.lv : null;
-  function draw() { for (const b of homes_()) { const d = of(b); if (!d.g) continue; const lv = shown(b), open = lv != null; d.opens ||= {}; if (open && !d.opens[lv]) d.opens[lv] = put(b, lv); for (const f in d.opens) d.opens[f].visible = open && +f === lv; d.shut.visible = !open; d.shut.material = !open && playing && !RM && dist(b, pl) < 34 && occluded(b) ? FADE : MAT; } if (RM) helpers(); }
+  function draw() { for (const b of homes_()) { const d = of(b); if (!d.g) continue; const lv = shown(b), open = lv != null; d.opens ||= {}; if (open && !d.opens[lv]) d.opens[lv] = put(b, lv); for (const f in d.opens) d.opens[f].visible = open && +f === lv; d.shut.visible = !open; d.shut.material = !open && playing && !RM && dist(b, pl) < 34 && occluded(b) ? FADE : MAT; d.shut.ink.visible = d.shut.material === MAT; } if (RM) helpers(); }
   const homeY = b => of(b).g?.position.y ?? baseY(b), yOf = e => homeY(e.b) + FY + Y(e.door ? 0 : F(e.q));
   const floorY = (x, z, lv = 0) => { if (S) for (const b of S.blds) if (b.k === 'home' && Math.abs(b.x - x) < 28 && Math.abs(b.z - z) < 28 && cellAt(b, x, z, lv)) return homeY(b) + FY + Y(lv); return groundY(x, z); };
 

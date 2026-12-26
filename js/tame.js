@@ -20,7 +20,7 @@ const PET_NAMES = ['두루', '보리', '마루', '여울', '단비', '토리', '
 // 함께 싸우는 동료: 달려드는 빠르기, 공격 간격(초), 피해와 레벨마다 늘어나는 피해. hunt면 내가 노리는 생물에게도 덤빈다
 const FIGHT = { quill: { v: 8, cd: 1.3, d: 6, up: 1, hunt: 1 }, slate: { v: 5, cd: 2.8, d: 17, up: 2 }, sail: { v: 5, cd: 2.7, d: 17, up: 2 }, dart: { v: 8.5, cd: 1.4, d: 8, up: 1.1, hunt: 1 }, snap: { v: 6.5, cd: 2, d: 13, up: 1.5 }, ramhorn: { v: 7, cd: 2.4, d: 18, up: 2 }, crack: { v: 9, cd: 1.3, d: 9, up: 1.2, hunt: 1 }, slag: { v: 5, cd: 2.8, d: 21, up: 2.2 }, wisp: { v: 9, cd: 1.4, d: 10, up: 1.3, hunt: 1 }, fang: { v: 8, cd: 1.9, d: 20, up: 2.2, hunt: 1 } };
 // 등 높이를 따로 적지 않은 생물은 앉는 자리의 몸 높이를 모델에서 잰다
-function backOf(k) { const q = PETS[k]; if (q.back) return q.back; const p = makeBeast(k).body.geometry.attributes.position; let y = 0; for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) < .14 && Math.abs(p.getZ(i) - q.seat) < .14) y = Math.max(y, p.getY(i)); return q.back = y; }
+function backOf(k) { const q = PETS[k]; if (q.back) return q.back; const p = unpack(k).attributes.position; let y = 0; for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) < .14 && Math.abs(p.getZ(i) - q.seat) < .14) y = Math.max(y, p.getY(i)); return q.back = y; }
 const ga = n => n + ((n.charCodeAt(n.length - 1) - 44032) % 28 ? '이' : '가');
 const TOSS = 8, CALM = 8, PEN_ROOM = 1, PET_LV = 10;
 
@@ -87,7 +87,7 @@ function befriend(e) {
 const mates = new Map(); let mateS = null, ride = null, stirT = 0;
 function mateOf(p) {
   let e = mates.get(p); if (e) return e; const g = makeBeast(p.k); e = { kind: 'mate', p, k: p.k, mesh: g, hx: Math.random() * 6, dir: pl.dir, mv: 0, wait: Math.random() * 3, cd: 0, st: 'idle', t: 0, hurt: 0, find: 25, stuck: 0 }; scene.add(g); mates.set(p, e);
-  if (p.k === 'horn') g.head.add(hornSail()); if (p.k === 'neck' || p.k === 'wisp') { e.halo = glow(p.k === 'wisp' ? 0xff9a4a : 0xffe08a, 1.5, .9); p.k === 'wisp' ? e.halo.position.set(0, .36, -1.36) : e.halo.position.set(0, 1.84, .62); (p.k === 'wisp' ? g.tail : g.head).add(e.halo); glows.add(e.halo); }
+  if (p.k === 'horn') g.head.add(hornSail()); if (p.k === 'neck' || p.k === 'wisp') { e.halo = glow(p.k === 'wisp' ? 0xff9a4a : 0xffe08a, 1.5, .9); p.k === 'wisp' ? e.halo.position.set(0, .3, -1.35) : lureAt(e.halo, g); (p.k === 'wisp' ? g.tail : g.head).add(e.halo); glows.add(e.halo); }
   const q = PETS[p.k]; if (q.ride) { e.saddle = mesh(ITEMS.saddle.m); e.saddle.scale.set(.62, .55, .8); e.saddle.position.set(0, backOf(p.k) - .1, q.seat); e.saddle.visible = false; g.body.add(e.saddle); }
   Object.assign(e, lead() === p ? besidePlayer() : penSpot(p, 2)); return e;
 }

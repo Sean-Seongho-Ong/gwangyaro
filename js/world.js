@@ -31,7 +31,8 @@ const GROUND = { sea: 0xd8c492, lake: 0x7f7a52, shore: 0xa89660, beach: 0xecd3a0
 
 // ---- 부품을 하나의 지오메트리로 합치기
 // 색은 선형 공간으로 바꿔 담는다. 부품 종류: b 상자, c 원기둥, s 공, r 울퉁불퉁한 바위, l 척추를 따라 이은 매끈한 몸, f 얇은 막(지느러미, 잎, 깃)
-const tmpC = new THREE.Color(), lin = h => tmpC.setHex(h).convertSRGBToLinear().toArray();
+// 그림책풍 색: 고른 색을 조금 더 밝고 맑게 옮긴다
+const tmpC = new THREE.Color(), tmpH = {}, lin = h => { tmpC.setHex(h).getHSL(tmpH); return tmpC.setHSL(tmpH.h, Math.min(1, tmpH.s * (tmpH.s < .12 ? 1 : 1.1)), tmpH.l * .9 + .075).convertSRGBToLinear().toArray(); };
 const mix3 = (a, z, t) => [lerp(a[0], z[0], t), lerp(a[1], z[1], t), lerp(a[2], z[2], t)];
 const spline = (p, t) => { const n = p.length - 1, i = Math.min(n - 1, Math.floor(t * n)), u = t * n - i, a = p[Math.max(0, i - 1)], b = p[i], c = p[i + 1], d = p[Math.min(n, i + 2)]; return b.slice(0, 5).map((_, k) => .5 * (2 * b[k] + (c[k] - a[k]) * u + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * u * u + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * u * u * u)); };
 function loft(q) {
@@ -62,20 +63,28 @@ function shape(q) {
   if (q.k === 'r') { const g = new THREE.IcosahedronGeometry(q.a[0], 2), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), f = 1 + (noise(x * 2.3 / q.a[0] + q.p[0] * 5 + 7, z * 2.3 / q.a[0] + y * 1.9 / q.a[0] + 3) - .5) * .5; p.setXYZ(i, x * f, Math.round(y * f / q.a[0] * 3.2) / 3.2 * q.a[0] * .35 + y * f * .65, z * f); } g.computeVertexNormals(); return g; }
   return new THREE.SphereGeometry(q.a[0], q.a[0] > .25 ? 18 : q.a[0] < .11 ? 7 : 10, q.a[0] > .25 ? 13 : q.a[0] < .11 ? 5 : 7);
 }
+// 모서리마다 둘레 면의 법선을 고르게 섞는다: 먹선이 모서리에서 끊기지 않게 하고(inkN), 바위는 면도 둥글린다
+const roundV = new THREE.Vector3(), roundM = new THREE.Matrix3();
+function roundN(g, soft) {
+  const p = g.attributes.position, n = g.attributes.normal, M = new Map(), o = new Float32Array(p.count * 3), key = i => Math.round(p.getX(i) * 2e3) * 73856093 ^ Math.round(p.getY(i) * 2e3) * 19349663 ^ Math.round(p.getZ(i) * 2e3) * 83492791, ks = new Array(p.count);
+  for (let i = 0; i < p.count; i++) { const k = ks[i] = key(i); let a = M.get(k); if (!a) M.set(k, a = [0, 0, 0]); a[0] += n.getX(i); a[1] += n.getY(i); a[2] += n.getZ(i); }
+  for (let i = 0; i < p.count; i++) { const a = M.get(ks[i]), l = Math.hypot(...a) || 1; for (let j = 0; j < 3; j++) o[i * 3 + j] = a[j] / l; if (soft) { const x = n.getX(i) * .45 + a[0] / l, y = n.getY(i) * .45 + a[1] / l, z = n.getZ(i) * .45 + a[2] / l, r = Math.hypot(x, y, z) || 1; n.setXYZ(i, x / r, y / r, z / r); } }
+  g.setAttribute('inkN', new THREE.BufferAttribute(o, 3));
+}
 function merge(parts, ao = 0) {
-  const P = [], C = [], N = [];
+  const P = [], C = [], N = [], K = [];
   for (const q of parts) {
-    let g = shape(q); if (g.index) g = g.toNonIndexed(); if (q.k === 'c' && q.a[3] <= 6) g.computeVertexNormals();
+    let g = shape(q); if (g.index) g = g.toNonIndexed(); if (q.k === 'c' && q.a[3] <= 6) g.computeVertexNormals(); if ('bcr'.includes(q.k)) roundN(g, q.k === 'r');
     const n = g.attributes.position.count, own = g.attributes.color, base = own ? null : lin(q.c), top = q.top && lin(q.top);
-    if (q.p) g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...q.p), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(q.r || [0, 0, 0]), q.o || 'XYZ')), new THREE.Vector3(...(q.s || [1, 1, 1]))));
-    const p = g.attributes.position, m = g.attributes.normal, tint = .94 + hash(P.length * .013, 3) * .12;
+    if (q.p) { const m4 = new THREE.Matrix4().compose(new THREE.Vector3(...q.p), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(q.r || [0, 0, 0]), q.o || 'XYZ')), new THREE.Vector3(...(q.s || [1, 1, 1]))); g.applyMatrix4(m4); if (g.attributes.inkN) g.attributes.inkN.applyNormalMatrix(roundM.getNormalMatrix(m4)); }
+    const p = g.attributes.position, m = g.attributes.normal, kn = g.attributes.inkN || m, tint = .94 + hash(P.length * .013, 3) * .12;
     for (let i = 0; i < n; i++) {
-      const y = p.getY(i); P.push(p.getX(i), y, p.getZ(i)); N.push(m.getX(i), m.getY(i), m.getZ(i));
+      const y = p.getY(i); P.push(p.getX(i), y, p.getZ(i)); N.push(m.getX(i), m.getY(i), m.getZ(i)); K.push(kn.getX(i), kn.getY(i), kn.getZ(i));
       let c = own ? [own.getX(i), own.getY(i), own.getZ(i)] : base; if (top) c = mix3(c, top, smooth(.35, .75, m.getY(i) + (noise(p.getX(i) * 4, p.getZ(i) * 4) - .5) * .7));
       const f = (own ? 1 : tint) * (ao ? .5 + .5 * smooth(-.1, ao, y) : 1); C.push(c[0] * f, c[1] * f, c[2] * f);
     }
   }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); return g;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('inkN', new THREE.Float32BufferAttribute(K, 3)); return g;
 }
 // 모든 재질이 함께 쓰는 값: 시간, 가장자리 빛, 주인공 위치(앞을 가리는 잎을 걷어 낸다)
 const FX = { time: { value: 0 }, rim: { value: new THREE.Color(.3, .4, .4) }, hero: { value: new THREE.Vector3(0, 0, -30) }, wind: { value: 1 }, snow: { value: 0 } };
@@ -98,23 +107,86 @@ function patch(m, { sway = 0, soft = 0, veil = 0, dry = 0, land = 0, bend = 0 } 
   };
   m.customProgramCacheKey = () => `k${sway}${soft}${veil}${dry}${bend}`; return m;
 }
-const phong = o => new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x0a0d0c, shininess: 18, ...o });
+// 빛은 세 단계(그늘, 중간, 밝은 곳)로 또렷하게 나눈다
+const toonRamp = a => { const d = new Uint8Array(64); for (let i = 0; i < 64; i++) { const t = i / 63; d[i] = 255 * (lerp(.12, .62, smooth(a - .03, a + .03, t)) + .38 * smooth(.66, .72, t)); } const t = new THREE.DataTexture(d, 64, 1, THREE.LuminanceFormat); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
+const RAMP = toonRamp(.52), RAMP_SOFT = toonRamp(.44);
+const phong = ({ specular, shininess, ...o } = {}) => new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP, ...o });
+// 화면 색: 밝은 곳을 부드럽게 눌러 주고 맑기와 대비를 조금 올린다(모든 재질이 함께 쓰는 마지막 단계)
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', 'vec3 CustomToneMapping( vec3 color ) { color = 1. - exp(-color * toneMappingExposure * 1.25); color = max(vec3(0.), mix(vec3(dot(color, vec3(.3, .59, .11))), color, 1.14)); return mix(color, color * color * (3. - 2. * color), .25); }');
+// 먹선: 겉면을 바깥으로 조금 부풀린 뒷면을 어둡게 그려 가장자리만 보이게 한다
+const inkU = { inkL: { value: 1 }, inkW: { value: .0026 } };
+const inkMat = (o = {}, def = {}) => new THREE.ShaderMaterial({ side: THREE.BackSide, vertexColors: true, fog: true, defines: def, uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...inkU, hero: FX.hero, time: FX.time, wind: FX.wind }, ...o,
+  vertexShader: `uniform float inkW, time, wind; varying vec3 vP;
+    #ifdef OWN_N
+    attribute vec3 inkN;
+    #endif
+    #include <common>
+    #include <color_pars_vertex>
+    #include <fog_pars_vertex>
+    #include <skinning_pars_vertex>
+    void main() {
+      #include <color_vertex>
+      #ifdef OWN_N
+      vec3 objectNormal = inkN;
+      #else
+      vec3 objectNormal = normal;
+      #endif
+      #include <skinbase_vertex>
+      #include <skinnormal_vertex>
+      vec3 transformed = position;
+      #include <skinning_vertex>
+      #ifdef USE_INSTANCING
+      #ifdef SWAY
+      vec3 wp = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz + position * .3; float sw = max(0., position.y) * SWAY * wind;
+      transformed.x += (sin(time * 1.7 + wp.x * .35 + wp.z * .2) + sin(time * 3.9 + wp.x * 1.3) * .3) * sw; transformed.z += cos(time * 1.3 + wp.z * .4) * sw * .6;
+      #endif
+      transformed = (instanceMatrix * vec4(transformed, 1.)).xyz; objectNormal = mat3(instanceMatrix) * objectNormal;
+      #endif
+      vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.); vec3 n = normalize(normalMatrix * objectNormal); vP = mvPosition.xyz;
+      mvPosition.xyz += n * inkW * clamp(-mvPosition.z, 4., 34.) * (.55 + 5. / (5. + max(-mvPosition.z, 0.))); gl_Position = projectionMatrix * mvPosition;
+      #include <fog_vertex>
+    }`,
+  fragmentShader: `uniform float inkL; uniform vec3 hero; varying vec3 vP;
+    #include <common>
+    #include <color_pars_fragment>
+    #include <fog_pars_fragment>
+    void main() {
+      #ifdef VEIL
+      float vz = -vP.z, hz = -hero.z; if (vz < hz - 1.2 && distance(vP.xy * hz / vz, hero.xy) < 2.5) discard;
+      #endif
+      gl_FragColor = vec4(vColor.rgb * vec3(.22, .14, .19) * inkL, 1.);
+      #include <tonemapping_fragment>
+      #include <encodings_fragment>
+      #include <fog_fragment>
+    }` });
+const INK = inkMat({}, { OWN_N: 1 }), INK_TRUNK = inkMat({}, { OWN_N: 1, VEIL: 1 }), INK_LEAF = inkMat({}, { VEIL: 1, SWAY: '.02' }), INK_SKIN = inkMat({ skinning: true });
+const inks = [INK, INK_TRUNK, INK_LEAF, INK_SKIN];
+// 먹선을 자식으로 달아 준다
+function inked(m, mat = INK) { const k = new THREE.Mesh(m.geometry, mat); k.isInk = true; k.raycast = () => { }; m.add(k); m.ink = k; return m; }
 const MAT = patch(phong()), MAT_IN = patch(phong(), { dry: 1 }), TRUNK = patch(phong(), { veil: 1 });
 const canvasTex = (n, f) => { const c = document.createElement('canvas'); c.width = c.height = n; f(c.getContext('2d'), n); const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; return t; };
-const leafTex = canvasTex(128, (g, n) => { const r = rng(9); for (let i = 0; i < 46; i++) { const a = r() * 6.28, d = Math.sqrt(r()) * 44, v = 175 + i * 1.7; g.save(); g.translate(n / 2 + Math.cos(a) * d, n / 2 + Math.sin(a) * d); g.rotate(a + (r() - .5) * 1.4); g.fillStyle = `rgb(${v},${v},${v * .97})`; g.beginPath(); g.moveTo(-13, 0); g.quadraticCurveTo(0, -9, 15, 0); g.quadraticCurveTo(0, 9, -13, 0); g.fill(); g.restore(); } });
-const LEAF = patch(phong({ map: leafTex, alphaTest: .5, side: THREE.DoubleSide }), { sway: .02, soft: 1, veil: 1 }), LEAF_D = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafTex, alphaTest: .5 });
+const leafTex = canvasTex(128, (g, n) => { const r = rng(9); g.fillStyle = '#ececec'; g.beginPath(); g.arc(n / 2, n / 2, 20, 0, 7); g.fill(); for (let i = 0; i < 26; i++) { const a = r() * 6.28, d = Math.sqrt(r()) * 40, v = 214 + i * 1.5; g.save(); g.translate(n / 2 + Math.cos(a) * d, n / 2 + Math.sin(a) * d); g.rotate(a + (r() - .5)); g.fillStyle = `rgb(${v},${v},${v})`; g.beginPath(); g.ellipse(0, 0, 18, 10.5, 0, 0, 7); g.fill(); g.restore(); } });
+const LEAF = patch(phong({ map: leafTex, alphaTest: .5, side: THREE.DoubleSide, gradientMap: RAMP_SOFT }), { sway: .02, soft: 1, veil: 1 }), LEAF_D = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafTex, alphaTest: .5 });
 const BLADE = patch(phong({ side: THREE.DoubleSide, specular: 0 }), { sway: .22, soft: 1 }), FROND = patch(phong({ side: THREE.DoubleSide }), { sway: .02, veil: 1 });
-// 잎 뭉치: 공 둘레에 잎 그림판을 흩고, 빛은 둥글게 받게 한다
+// 잎 뭉치: 둥근 덩어리를 겹쳐 속을 채우고, 가장자리에 잎 그림판을 흩는다. 빛은 뭉치 전체가 둥글게 받는다
 function foliage(blobs, lo, hi, seed = 5) {
-  const P = [], C = [], N = [], U = [], r = rng(seed), A = lin(lo), B = lin(hi), ys = blobs.map(b => b[1]), y0 = Math.min(...ys) - .5, y1 = Math.max(...ys) + .6, v = new THREE.Vector3(), e = new THREE.Euler(), m = new THREE.Matrix4();
-  for (const [x, y, z, rx, ry, n, size] of blobs) for (let i = 0; i < n; i++) {
-    const u = r() * 2 - .8, a = r() * 6.28, h = clamp(u, -.75, 1), w = Math.sqrt(1 - h * h), k = .62 + r() * .4, px = x + Math.cos(a) * w * rx * k, py = y + h * ry * k, pz = z + Math.sin(a) * w * rx * k, no = [Math.cos(a) * w, h * .8 + .45, Math.sin(a) * w], sh = clamp((py - y0) / (y1 - y0), 0, 1) * .75 + (h + 1) * .12;
-    m.makeRotationFromEuler(e.set(-1.2 + r() * .9, a + r(), r() * 6.28, 'YXZ')); const c = mix3(A, B, clamp(sh + (r() - .5) * .16, 0, 1));
-    for (const [s, t] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) { v.set(s * size, t * size, 0).applyMatrix4(m); P.push(px + v.x, py + v.y, pz + v.z); N.push(...no); C.push(...c); U.push((s + 1) / 2, (t + 1) / 2); }
+  const P = [], C = [], N = [], U = [], KP = [], KN = [], KC = [], r = rng(seed), A = lin(lo), B = lin(hi), ys = blobs.map(b => b[1]), y0 = Math.min(...ys) - .5, y1 = Math.max(...ys) + .6, v = new THREE.Vector3(), e = new THREE.Euler(), m = new THREE.Matrix4();
+  const tone = (py, h, j) => mix3(A, B, clamp(clamp((py - y0) / (y1 - y0), 0, 1) * .78 + (h + 1) * .13 + j, 0, 1)), ico = new THREE.IcosahedronGeometry(1, 1), ip = ico.attributes.position;
+  for (const [x, y, z, rx, ry, n, size] of blobs) {
+    const clumps = [[0, 0, 0, 1]]; for (let i = 0, k = Math.round(4 + rx * 5); i < k; i++) { const a = i * 2.4 + r() * .6, h = lerp(-.45, .95, (i + .5) / k), w = Math.sqrt(1 - h * h), d = .68; clumps.push([Math.cos(a) * w * d, h * d, Math.sin(a) * w * d, .4 + r() * .17]); }
+    for (const [cx, cy, cz, k] of clumps) { const j = (r() - .5) * .12; for (let i = 0; i < ip.count; i++) {
+      const a = ip.getX(i), b = ip.getY(i), c = ip.getZ(i), w = k * (k === 1 ? .86 : 1) * (.94 + hash(a * 3 + cx, c * 3 + b + cz) * .12), px = x + (cx + a * w) * rx, py = y + (cy + b * w) * ry, pz = z + (cz + c * w) * rx; let u = a * .6 + cx, q = b * .6 + cy + .25, t = c * .6 + cz; const l = Math.hypot(u, q, t) || 1;
+      P.push(px, py, pz); N.push(u / l, q / l, t / l); C.push(...tone(py, q / l, j)); U.push(.5, .5); KP.push(px, py, pz); KN.push(a, b, c); KC.push(...tone(py, q / l, j)); } }
+    for (let i = 0; i < n * .8; i++) {
+      const u = r() * 2 - .8, a = r() * 6.28, h = clamp(u, -.75, 1), w = Math.sqrt(1 - h * h), k = .86 + r() * .2, px = x + Math.cos(a) * w * rx * k, py = y + h * ry * k, pz = z + Math.sin(a) * w * rx * k, no = [Math.cos(a) * w, h * .8 + .45, Math.sin(a) * w], c = tone(py, h, (r() - .5) * .16), sz = size * .82;
+      m.makeRotationFromEuler(e.set(-1.2 + r() * .9, a + r(), r() * 6.28, 'YXZ'));
+      for (const [s, t] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) { v.set(s * sz, t * sz, 0).applyMatrix4(m); P.push(px + v.x, py + v.y, pz + v.z); N.push(...no); C.push(...c); U.push((s + 1) / 2, (t + 1) / 2); }
+    }
   }
-  const g = new THREE.BufferGeometry(); for (const [k, d, n] of [['position', P, 3], ['normal', N, 3], ['color', C, 3], ['uv', U, 2]]) g.setAttribute(k, new THREE.Float32BufferAttribute(d, n)); return g;
+  const make = l => { const g = new THREE.BufferGeometry(); for (const [k, d, n] of l) g.setAttribute(k, new THREE.Float32BufferAttribute(d, n)); return g; };
+  const g = make([['position', P, 3], ['normal', N, 3], ['color', C, 3], ['uv', U, 2]]); g.core = make([['position', KP, 3], ['normal', KN, 3], ['color', KC, 3]]); return g;
 }
-const mesh = (parts, shadow = true) => { const m = new THREE.Mesh(merge(parts), MAT); m.castShadow = shadow; m.receiveShadow = true; return m; };
+const mesh = (parts, shadow = true) => { const m = new THREE.Mesh(merge(parts), MAT); m.castShadow = shadow; m.receiveShadow = true; return inked(m); };
 const L = (c, path, o = {}) => ({ k: 'l', c, path, ...o }), F = (c, c2, pts) => ({ k: 'f', c, c2, pts }), rk = (r, c, top, x, y, z, sx = 1, sy = 1, sz = 1) => ({ k: 'r', a: [r], c, top, p: [x, y, z], s: [sx, sy, sz] });
 
 // ---- 지형: 생태 색을 이웃과 섞어 경계를 부드럽게 하고, 결 무늬와 구름 그림자를 입힌다
@@ -128,11 +200,12 @@ function makeGround(ox = 0, groundCol = westCol) {
   g.computeVertexNormals(); const nm = g.attributes.normal;
   for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
     const o = j * W + i, x = p.getX(o) + ox, z = p.getZ(o), y = p.getY(o); let c = [0, 0, 0], n = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const q = clamp(j + b, 0, GN) * W + clamp(i + a, 0, GN), w = a || b ? 1 : 2; for (let k = 0; k < 3; k++) c[k] += raw[q * 3 + k] * w; n += w; }
-    const v = .8 + fbm(x * .07, z * .07) * .42; c = c.map(t => t / n * v); c = mix3(c, rock, smooth(.9, .74, nm.getY(o)) * .8); if (red && y > 3.4) c = mix3(c, band, smooth(.35, .8, Math.sin(y * 4.2 + fbm(x * .1, z * .1) * 3)) * .55); c = mix3(c, wet, smooth(.75, .15, y) * smooth(-1, .1, y) * .55); groundCol.set(c, o * 3);
+    const v = .9 + fbm(x * .07, z * .07) * .26; c = c.map(t => t / n * v); c = mix3(c, rock, smooth(.9, .74, nm.getY(o)) * .8); if (red && y > 3.4) c = mix3(c, band, smooth(.35, .8, Math.sin(y * 4.2 + fbm(x * .1, z * .1) * 3)) * .55); c = mix3(c, wet, smooth(.75, .15, y) * smooth(-1, .1, y) * .55); groundCol.set(c, o * 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(groundCol, 3));
-  const tex = canvasTex(256, (q, n) => { q.fillStyle = '#e9e9e4'; q.fillRect(0, 0, n, n); const r = rng(31); for (let i = 0; i < 2600; i++) { const v = 205 + r() * 50; q.fillStyle = `rgba(${v},${v},${v * .97},.5)`; const x = r() * n, y = r() * n, a = 1 + r() * 5; for (const dx of [0, -n, n]) for (const dy of [0, -n, n]) { q.beginPath(); q.ellipse(x + dx, y + dy, a, a * .55, r() * 3, 0, 7); q.fill(); } } });
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(34 * SIZE / 230, 34 * SIZE / 230);
+  // 물감을 얹은 듯한 넓은 얼룩 두 겹
+  const tex = canvasTex(512, (q, n) => { q.fillStyle = '#e2e2e2'; q.fillRect(0, 0, n, n); const r = rng(31); const dab = (cnt, a0, a1, col) => { for (let i = 0; i < cnt; i++) { q.fillStyle = col; const x = r() * n, y = r() * n, a = a0 + r() * a1, t = r() * 3, w = [...Array(9)].map((_, k) => a * (.78 + hash(i, k + a0) * .4)); for (const dx of [0, -n, n]) for (const dy of [0, -n, n]) { q.beginPath(); for (let k = 0; k <= 9; k++) { const A = k / 9 * 6.283 + t, B = (k - .5) / 9 * 6.283 + t, u = w[k % 9], m = (u + w[(k + 8) % 9]) / 1.75; k ? q.quadraticCurveTo(x + dx + Math.cos(B) * m, y + dy + Math.sin(B) * m * .8, x + dx + Math.cos(A) * u, y + dy + Math.sin(A) * u * .8) : q.moveTo(x + dx + Math.cos(A) * u, y + dy + Math.sin(A) * u * .8); } q.fill(); } } }; dab(26, 26, 46, '#d6d6d6'); dab(30, 18, 40, '#eeeeee'); dab(70, 3, 7, '#d6d6d6'); dab(60, 2, 5, '#ffffff'); });
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(15 * SIZE / 230, 15 * SIZE / 230);
   const mt = patch(phong({ map: tex, specular: 0 }), { land: 1 }), base = mt.onBeforeCompile; mt.onBeforeCompile = sh => { base(sh); sh.fragmentShader = 'uniform float time;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n vec2 cu = vUv * .035 + time * .0011; float cl = sin(cu.x * 6.3 + sin(cu.y * 5.1) * 1.6) * sin(cu.y * 7.7 + sin(cu.x * 4.3) * 1.4); diffuseColor.rgb *= 1. - .2 * smoothstep(.1, .55, cl);'); }; mt.customProgramCacheKey = () => 'ground';
   const m = new THREE.Mesh(g, mt); m.position.x = ox; m.receiveShadow = true; return lands[landAt(ox)] = m;
 }
@@ -209,40 +282,34 @@ function scatter() {
   return out;
 }
 
-// ---- 생물 모델. 앞은 +z. 몸은 꼬리에서 코 쪽으로 잇는다
+// ---- 생물 모델. 앞은 +z. models.js에 빚어 둔 겉면을 뼈대로 움직인다(만드는 법: tests/sculpt)
 const eye = (x, y, z, r, iris = 0x15211f) => [s(r, iris, x, y, z), s(r * .36, 0xffffff, x * 1.06, y + r * .5, z + r * .62)];
 const limb = (x, y, z, k, h, c, foot) => ({ p: [x, y, z], m: [L(c, [[0, .12, 0, k * .5, k * .6], [0, -.02, 0, k, k * 1.3], [0, -h * .42, k * .55, k * .72, k * .8], [0, -h * .66, -k * .15, k * .46, k * .46], [0, -h * .93, 0, k * .46, k * .5], [0, -h - .02, k * .1, k * .3, k * .3]], { seg: 10 }), L([foot, foot, foot], [[0, -h, -k * .75, .01, .01], [0, -h + k * .16, -k * .2, k * .62, k * .3], [0, -h + k * .1, k * .7, k * .72, k * .22], [0, -h, k * 1.35, .02, .01]], { seg: 8 })] });
 const plume = (x, y, z, len, w, c1, c2, rx, ry, rz) => ({ ...F(c1, c2, [[0, 0, 0, 0, 0, 0], [0, .02, len * .3, w, 0, len * .35], [0, .03, len * .7, w * .9, 0, len * .8], [0, 0, len, 0, 0, len * 1.02]]), p: [x, y, z], r: [rx, ry, rz], o: 'YXZ' });
 const plume2 = (...a) => { const q = plume(...a); return [q, { ...q, pts: q.pts.map(p => [p[0], p[1], p[2], -p[3], p[4], p[5]]) }]; };
-const BEAST_M = {
-  crab: () => ({ body: [L([0xd9624a, 0xe27a5d, 0xf6cdb0], [[0, .34, -.35, .02, .02], [0, .4, -.2, .42, .2], [0, .4, .1, .5, .22], [0, .38, .4, .3, .13], [0, .37, .5, .02, .02]]), L([0xb9805a, 0xe6c290, 0xf8e7c4], [[0, .5, .2, .06, .1], [0, .68, .02, .44, .36], [0, .92, -.2, .4, .34], [0, 1.12, -.42, .26, .24], [0, 1.2, -.62, .14, .14], [0, 1.22, -.78, .01, .01]], { pat: { n: 4, c: 0x9a5a40 } }), ...[-.17, .17].flatMap(x => [c(.02, .03, .22, 6, 0xd9624a, x, .58, .42), ...eye(x, .72, .43, .07)])],
-    head: { p: [0, .4, .4], m: [-1, 1].flatMap(q => [L([0xd9624a, 0xe27a5d, 0xf6cdb0], [[q * .42, 0, -.1, .06, .06], [q * .62, .04, .1, .08, .08], [q * .5, .03, .3, .15, .13], [q * .42, .02, .52, .12, .09], [q * .34, 0, .7, .01, .01]]), L([0xc24f3a, 0xd9624a, 0xf0a88c], [[q * .36, .02, .28, .02, .02], [q * .3, .05, .42, .06, .06], [q * .27, .02, .62, .01, .01]], { seg: 7 })]) },
-    legs: [-1, 1].flatMap(q => [-.25, 0, .22].map(z => ({ p: [q * .42, .36, z], m: [L([0xc24f3a, 0xd9624a, 0xe98f72], [[0, 0, 0, .06, .06], [q * .2, .1, .02, .05, .05], [q * .32, -.12, .04, .04, .04], [q * .34, -.36, .05, .008, .008]], { seg: 7 })] }))) }),
-  neck: () => ({ body: [L([0x4f9c8b, 0x8fc9a8, 0xf5ecd0], [[0, 1.4, -.95, .1, .1], [0, 1.38, -.6, .36, .38], [0, 1.32, -.1, .46, .48], [0, 1.36, .4, .4, .44], [0, 1.55, .72, .24, .28], [0, 1.68, .85, .08, .1]], { pat: { spot: 1, n: 9, c: 0xd9efc0 } }), ...[-.7, -.45, -.2, .05, .3, .52].map((z, i) => F(0x2f7f7a, 0x7fe0c8, [[0, 1.68 + (i === 5 ? .06 : 0), z - .1, 0, 1.72, z - .2], [0, 1.72, z, 0, 1.96 - Math.abs(i - 2.5) * .035, z - .12], [0, 1.68, z + .12, 0, 1.7, z + .1]]))],
-    head: { p: [0, 1.6, .65], m: [L([0x4f9c8b, 0x8fc9a8, 0xf5ecd0], [[0, -.25, -.12, .24, .26], [0, .15, .1, .17, .19], [0, .7, .28, .115, .125], [0, 1.15, .4, .12, .13], [0, 1.32, .55, .155, .15], [0, 1.27, .8, .125, .1], [0, 1.2, 1.02, .085, .06], [0, 1.18, 1.1, .01, .01]], { pat: { spot: 1, n: 11, c: 0xd9efc0 } }), ...[-1, 1].flatMap(q => [...eye(q * .135, 1.36, .66, .055), ...plume2(q * .1, 1.42, .5, .42, .09, 0x4f9c8b, 0xc6ecc8, -2.6, q * .9, 0)]), L([0x2f7f7a, 0x2f7f7a, 0x4f9c8b], [[0, 1.38, .5, .04, .04], [0, 1.68, .4, .025, .025], [0, 1.86, .56, .012, .012]], { seg: 6 }), s(.105, 0xffe9a0, 0, 1.84, .62)] },
-    tail: { p: [0, 1.4, -.8], m: [L([0x4f9c8b, 0x8fc9a8, 0xf5ecd0], [[0, -.02, .1, .2, .2], [0, .02, -.3, .13, .13], [0, .1, -.8, .07, .07], [0, .22, -1.2, .02, .02]].reverse()), ...plume2(0, .18, -1.05, .5, .13, 0x2f7f7a, 0x7fe0c8, .2, 3.14, 0)] }, legs: [[-.27, .42], [.27, .42], [-.29, -.5], [.29, -.5]].map(p => limb(p[0], 1.12, p[1], .14, 1.02, [0x6fb397, 0x7fbf9f, 0xa8d8b4], 0x2f6b66)) }),
-  slate: () => ({ body: [L([0x8a6549, 0xb08660, 0xe3c79c], [[0, 1.15, -1.6, .2, .2], [0, 1.2, -1.2, .75, .7], [0, 1.3, -.4, 1.12, .92], [0, 1.3, .5, 1.08, .88], [0, 1.25, 1.2, .72, .64], [0, 1.2, 1.6, .3, .3]], { seg: 18, pat: { spot: 1, n: 7, c: 0x72523c } }), ...[[0, 2.12, .75, .5], [-.55, 1.98, .3, .52], [.55, 1.98, .3, .52], [0, 2.26, .05, .58], [-.6, 1.95, -.45, .5], [.6, 1.95, -.45, .5], [0, 2.18, -.7, .52], [-.35, 1.85, -1.1, .38], [.35, 1.85, -1.1, .38]].map((p, i) => rk(p[3], i % 2 ? 0x66737a : 0x7c888c, i % 3 ? 0x8d989a : 0x86a052, p[0], p[1], p[2], 1, .55, .95)), ...[-1, 1].flatMap(q => [-.7, -.1, .5].map(z => ({ ...c(0, .13, .42, 6, 0xe9dcc0, q * 1.12, 1.35, z, 0, 0, -q * 1.35) })))],
-    head: { p: [0, 1.2, 1.5], m: [L([0x9a7354, 0xbd9470, 0xe9d2aa], [[0, .02, -.25, .5, .48], [0, .08, .15, .52, .46], [0, 0, .6, .42, .34], [0, -.12, 1, .3, .2], [0, -.16, 1.15, .05, .05]], { seg: 14 }), L([0x55626a, 0x74838b, 0x9aa5a8], [[-.0, .2, .82, .2, .1], [0, .06, 1.12, .62, .1], [0, -.12, 1.42, .74, .06], [0, -.22, 1.55, .5, .02]], { seg: 14 }), ...[-1, 1].flatMap(q => [L([0xcfc0a0, 0xe9dcc0, 0xfaf3e0], [[q * .42, .22, .4, .11, .11], [q * .72, .3, .62, .09, .09], [q * .86, .42, .95, .055, .055], [q * .84, .62, 1.2, .005, .005]], { seg: 8 }), ...eye(q * .43, .2, .56, .075)])] },
-    tail: { p: [0, 1.1, -1.5], m: [L([0x8a6549, 0xb08660, 0xe3c79c], [[0, .05, .2, .42, .4], [0, -.02, -.4, .24, .24], [0, -.05, -1, .13, .13], [0, 0, -1.2, .06, .06]].reverse()), rk(.36, 0x66737a, 0x8d989a, 0, 0, -1.28)] }, legs: [[-.68, .8], [.68, .8], [-.7, -.8], [.7, -.8]].map(p => limb(p[0], 1, p[1], .3, .92, [0x8a6549, 0x9a7354, 0xb08660], 0x5a4636)) }),
-  quill: () => ({ body: [L([0xa83a2e, 0xdd6245, 0xffe6c8], [[0, 1.32, -.85, .08, .08], [0, 1.32, -.5, .27, .3], [0, 1.3, 0, .35, .38], [0, 1.4, .45, .27, .3], [0, 1.6, .72, .15, .17]], { pat: { n: 5, c: 0x7a2630 } }), ...[-.55, -.3, -.05, .2, .42].flatMap((z, i) => plume2(0, 1.62 - Math.abs(i - 2) * .03, z, .5, .1, 0x0f5560, 0x35b3a6, -2.6, 0, 0)), ...[-1, 1].flatMap(q => [0, 1, 2, 3].flatMap(i => plume2(q * .27, 1.45 - i * .09, .32 - i * .08, .62 - i * .07, .11, i % 2 ? 0x0f5560 : 0x1b7d80, 0x6fd6c0, .35 + i * .12, 3.14 - q * (.35 + i * .1), 0)))],
-    head: { p: [0, 1.5, .6], m: [L([0xa83a2e, 0xdd6245, 0xffe6c8], [[0, -.08, -.05, .19, .2], [0, .25, .14, .13, .14], [0, .5, .26, .15, .16], [0, .56, .5, .165, .15], [0, .5, .78, .1, .085], [0, .46, .9, .05, .04]]), L([0x2b2430, 0x3a303e, 0x4a3c4a], [[0, .5, .72, .08, .06], [0, .49, .95, .06, .055], [0, .42, 1.12, .012, .012]], { seg: 8 }), L([0xe8c8a8, 0xe8c8a8, 0xffe6c8], [[0, .4, .55, .1, .04], [0, .38, .85, .055, .025], [0, .39, .98, .005, .005]], { seg: 8 }), ...[-1, 0, 1].flatMap(q => plume2(q * .07, .66, .36, .62 - Math.abs(q) * .12, .1, 0x0f5560, 0x6fe0cc, -2.45, q * .35, 0)), ...[-1, 1].flatMap(q => eye(q * .145, .6, .56, .052, 0xffd23f)), ...[-1, 1].map(q => s(.026, 0x15211f, q * .185, .605, .585))] },
-    tail: { p: [0, 1.35, -.65], m: [L([0xa83a2e, 0xdd6245, 0xffe6c8], [[0, 0, .1, .2, .2], [0, .04, -.4, .1, .1], [0, .12, -.95, .04, .04]].reverse()), ...[-3, -2, -1, 0, 1, 2, 3].flatMap(i => plume2(0, .1, -.55, 1.25 - Math.abs(i) * .1, .13, i % 2 ? 0x0f5560 : 0x1b7d80, 0x6fe0cc, -.22, 3.14 + i * .17, 0))] }, legs: [limb(-.2, 1.2, 0, .15, 1.12, [0xc24f3a, 0xdd6245, 0xf0a07c], 0x2b2430), limb(.2, 1.2, 0, .15, 1.12, [0xc24f3a, 0xdd6245, 0xf0a07c], 0x2b2430)] }),
-  swell: () => ({ body: [L([0x1c2448, 0x3a4a80, 0xa5d6d8], [[0, 1.6, -1.3, .16, .16], [0, 1.6, -.8, .5, .52], [0, 1.55, 0, .68, .72], [0, 1.65, .7, .55, .58], [0, 1.85, 1.15, .34, .36]], { seg: 18, pat: { n: 7, c: 0x2bb8b0 } }), F(0x14566e, 0x86fff0, [...Array(13)].map((_, i) => { const t = i / 12, z = -1.15 + t * 2.1, h = Math.sin(t * 3.14) ** .7 * (1.25 + (i % 2 ? .22 : 0)); return [0, 2 + Math.sin(t * 3.1) * .24, z, 0, 2.05 + Math.sin(t * 3.1) * .24 + h, z - .35]; })), ...[-1, 1].map(q => L([0x1c2448, 0x3a4a80, 0xa5d6d8], [[q * .42, 1.6, .75, .12, .12], [q * .58, 1.3, .92, .09, .09], [q * .52, 1.12, 1.2, .05, .05], [q * .48, 1.02, 1.32, .005, .005]], { seg: 8 }))],
-    head: { p: [0, 1.8, 1], m: [L([0x1c2448, 0x3a4a80, 0xa5d6d8], [[0, -.1, -.15, .36, .38], [0, .25, .2, .3, .32], [0, .52, .55, .36, .34], [0, .56, .95, .34, .26], [0, .46, 1.4, .24, .17], [0, .4, 1.75, .14, .1], [0, .38, 1.85, .02, .02]], { seg: 16, pat: { n: 4, c: 0x2bb8b0 } }), L([0x8fc7cf, 0x8fc7cf, 0xd9f2ec], [[0, .3, .55, .26, .1], [0, .2, 1.05, .22, .08], [0, .17, 1.5, .14, .055], [0, .2, 1.68, .01, .01]]), ...[-1, 1].flatMap(q => [...[.95, 1.12, 1.29, 1.46, 1.6].map((z, i) => c(.035, 0, .16, 5, 0xfaf3e0, q * (.25 - i * .025), .33, z)), ...plume2(q * .2, .82, .6, .85, .13, 0x14566e, 0x86fff0, -2.7, q * .5, 0), ...eye(q * .31, .7, .92, .07, 0xffd23f)])] },
-    tail: { p: [0, 1.6, -1.1], m: [L([0x1c2448, 0x3a4a80, 0xa5d6d8], [[0, 0, .2, .42, .42], [0, -.05, -.6, .26, .26], [0, .02, -1.5, .12, .12], [0, .2, -2.3, .02, .02]].reverse(), { pat: { n: 5, c: 0x2bb8b0 } }), F(0x14566e, 0x86fff0, [[0, .08, -1.2, 0, .1, -1.35], [0, .1, -1.6, 0, .7, -1.95], [0, .16, -2, 0, .8, -2.5], [0, .2, -2.3, 0, .3, -2.7]])] }, legs: [limb(-.42, 1.45, -.1, .27, 1.34, [0x1c2448, 0x2c3866, 0x3a4a80], 0x141a34), limb(.42, 1.45, -.1, .27, 1.34, [0x1c2448, 0x2c3866, 0x3a4a80], 0x141a34)] }),
-};
-const geoCache = {};
+const modelGeo = {};
+// 담아 둔 글자를 지오메트리로 푼다: 자리, 면, 법선, 색, 뼈 두 개와 무게
+function unpack(k) {
+  if (modelGeo[k]) return modelGeo[k]; const m = MODELS[k], s = atob(m.d), n = m.n, t = m.t, u = new Uint8Array(s.length); for (let i = 0; i < u.length; i++) u[i] = s.charCodeAt(i); const q = new Uint16Array(u.buffer, 0, n * 3), P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3), J = new Uint8Array(n * 4), W = new Float32Array(n * 4), at = n * 6 + t * 2, sg = new Int8Array(u.buffer);
+  for (let i = 0; i < n; i++) { for (let a = 0; a < 3; a++) { P[i * 3 + a] = m.lo[a] + q[a * n + i] / 65535 * (m.hi[a] - m.lo[a]); N[i * 3 + a] = sg[at + a * n + i] / 127; const c = u[at + (3 + a) * n + i]; C[i * 3 + a] = m.reg ? c : (c / 255) ** 2; } J[i * 4] = u[at + 6 * n + i]; J[i * 4 + 1] = u[at + 7 * n + i]; W[i * 4 + 1] = u[at + 8 * n + i] / 255; W[i * 4] = 1 - W[i * 4 + 1]; }
+  const g = new THREE.BufferGeometry(), set = (a, d, c) => g.setAttribute(a, new THREE.BufferAttribute(d, c)); set('position', P, 3); set('normal', N, 3); set('color', C, 3); set('skinIndex', J, 4); set('skinWeight', W, 4); g.setIndex(new THREE.BufferAttribute(new Uint16Array(u.buffer.slice(n * 6, n * 6 + t * 2)), 1));
+  g.computeBoundingSphere(); g.boundingSphere.radius *= 1.15; g.meta = m; return modelGeo[k] = g;
+}
+const BEAST_SKIN = patch(phong({ skinning: true, side: THREE.DoubleSide }), {});
 function makeBeast(k) {
-  const d = geoCache[k] || (geoCache[k] = (o => ({ body: merge(o.body), head: o.head && [merge(o.head.m), o.head.p], tail: o.tail && [merge(o.tail.m), o.tail.p], legs: o.legs.map(l => [merge(l.m), l.p]) }))(BEAST_M[k]()));
-  const g = new THREE.Group(), add = (geo, p) => { const m = new THREE.Mesh(geo, MAT); m.castShadow = m.receiveShadow = true; if (p) m.position.set(...p); g.add(m); return m; };
-  g.body = add(d.body); g.head = d.head && add(...d.head); g.tail = d.tail && add(...d.tail); g.legs = d.legs.map(l => add(...l));
+  const geo = unpack(k), M = geo.meta, g = new THREE.Group(), B = [], bone = (i, up, x, y, z) => { const o = B[i] = new THREE.Bone(); o.position.set(x, y, z); up.add(o); return o; };
+  g.body = bone(0, g, 0, 0, 0); g.head = bone(1, g, 0, ...M.hd); g.hy = M.hd[0]; const T = M.tl || [0, 0], T2 = M.t2 || T; g.tail = bone(2, g, 0, ...T); g.tail2 = bone(3, g.tail, 0, T2[0] - T[0], T2[1] - T[1]); g.ty = T[0];
+  g.legs = []; g.shin = []; M.lg.forEach(([x, y, z, ky, kz], i) => { g.legs[i] = bone(4 + i * 2, g, x, y, z); g.shin[i] = bone(5 + i * 2, g.legs[i], 0, ky - y, kz - z); });
+  g.updateMatrixWorld(true); const m = g.skin = new THREE.SkinnedMesh(geo, BEAST_SKIN); m.castShadow = m.receiveShadow = true; g.add(m); const sk = new THREE.Skeleton(B); m.bind(sk, new THREE.Matrix4()); const ink = m.ink = new THREE.SkinnedMesh(geo, INK_SKIN); ink.isInk = true; g.add(ink); ink.bind(sk, new THREE.Matrix4());
   g.scale.setScalar(BEASTS[k].size); return g;
 }
+// 걸음: 다리를 내딛는 동안 무릎을 굽힌다. 네발짐승은 대각선 다리가 함께 움직인다
+const lureAt = (o, g) => { const p = g.skin.geometry.meta.lure; o.position.set(p[0], p[1] - g.head.position.y, p[2] - g.head.position.z); }; // 이마의 등불 자리
+function treadLegs(g, p, w) { const n = g.legs.length; g.legs.forEach((l, i) => { const a = p + (n > 4 ? (i % 2 + (i > 2)) * 3.14 + i * .3 : n > 2 ? [0, 3.14, 3.14, 0][i] : i * 3.14); l.rotation.x = Math.sin(a) * w; g.shin[i].rotation.x = Math.max(0, -Math.cos(a)) * w * 1.25; }); }
+function bobBody(g, y) { g.body.position.y = y; g.head.position.y = g.hy + y; g.tail.position.y = g.ty + y; }
 // 걷기·숨쉬기 자세
 function pose(g, t, move) {
   if (g.arms) return poseHuman(g, t, move); // 사람은 human.js
-  g.legs.forEach((l, i) => l.rotation.x = Math.sin(t * 9 + (g.legs.length > 2 ? [0, 3.14, 3.14, 0][i] : i * 3.14)) * .65 * move);
-  g.body.position.y = Math.abs(Math.sin(t * 9)) * .06 * move + Math.sin(t * 2) * .012;
-  if (g.tail) g.tail.rotation.y = Math.sin(t * 2.2) * .22;
-  if (g.head) g.head.rotation.x = Math.sin(t * 1.7) * .05;
+  treadLegs(g, t * 9, .65 * move); bobBody(g, Math.abs(Math.sin(t * 9)) * .06 * move + Math.sin(t * 2) * .012);
+  g.tail.rotation.y = Math.sin(t * 2.2) * .22 + Math.sin(t * 9) * .1 * move; g.tail2.rotation.y = Math.sin(t * 2.2 - .8) * .26 + Math.sin(t * 9 - .8) * .14 * move; g.head.rotation.x = Math.sin(t * 1.7) * .05 + Math.sin(t * 18) * .02 * move;
 }

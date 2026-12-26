@@ -10,6 +10,12 @@
 
 빌드 과정이 없는 정적 파일입니다. 새 버전을 올릴 때는 `sw.js`의 `V` 값을 바꿉니다.
 
+## 보관한 판
+
+- `main`: 그림책풍 그래픽 (gwangyaro-30부터). 지금 공개된 판입니다.
+- `classic-29`: 이전 그래픽의 마지막 판
+- `classic-28`: 그림책풍 전까지 공개되어 있던 판
+
 ## 사용한 라이브러리
 
 - [Three.js](https://threejs.org/) (MIT License, Copyright 2010-2021 Three.js Authors)

@@ -11,8 +11,8 @@ let ratio = Math.min(devicePixelRatio || 1, touch ? 1.75 : 2);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x9fdcdc); scene.fog = new THREE.Fog(0x9fdcdc, 48, 105);
 const cam = new THREE.PerspectiveCamera(36, 1, 1, 240);
-const hemi = new THREE.HemisphereLight(0xffffff, 0x8a7a5a, .7), sun = new THREE.DirectionalLight(0xffffff, .8);
-renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = .86;
+const hemi = new THREE.HemisphereLight(0xffffff, 0xa98fb4, .7), sun = new THREE.DirectionalLight(0xffffff, .8);
+renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.CustomToneMapping; renderer.toneMappingExposure = 1.2;
 sun.castShadow = true; sun.shadow.mapSize.set(touch ? 1024 : 2048, touch ? 1024 : 2048); sun.shadow.bias = -.0006; sun.shadow.normalBias = .04;
 Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 110 });
 scene.add(hemi, sun, sun.target);
@@ -30,21 +30,25 @@ const nodes = scatter(), nodeMesh = {}, cells = new Map(), cellKey = (x, z) => M
 const mat4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), eul = new THREE.Euler();
 for (const k in NODES) {
   const list = nodes.filter(n => n.k === k), M = NODE_M[k], parts = [[M.m && merge(M.m, NODE_AO[k]), TREES.includes(k) ? TRUNK : MAT], [M.film && merge(M.film), k === 'palm' ? FROND : BLADE_N], [M.leaf && M.leaf(), LEAF]].filter(p => p[0]);
-  nodeMesh[k] = parts.map(([g, mt]) => { const m = new THREE.InstancedMesh(g, mt, list.length); m.castShadow = m.receiveShadow = true; m.frustumCulled = false; if (mt === LEAF) m.customDepthMaterial = LEAF_D; scene.add(m); return m; }); list.forEach(n => { n.i = -1; });
+  nodeMesh[k] = parts.map(([g, mt]) => { const m = new THREE.InstancedMesh(g, mt, list.length); m.castShadow = m.receiveShadow = true; m.frustumCulled = false; if (mt === LEAF) m.customDepthMaterial = LEAF_D; scene.add(m); return m; }); // 먹선은 같은 자리 값을 함께 쓴다
+  parts.forEach(([g, mt], i) => { if (mt === BLADE_N || mt === FROND) return; const m = new THREE.InstancedMesh(mt === LEAF ? g.core : g, mt === LEAF ? INK_LEAF : mt === TRUNK ? INK_TRUNK : INK, 0); m.instanceMatrix = nodeMesh[k][i].instanceMatrix; m.frustumCulled = false; m.isInk = true; scene.add(m); nodeMesh[k].push(m); }); list.forEach(n => { n.i = -1; });
 }
 for (const n of nodes) { n.L = landAt(n.x); const k = cellKey(n.x, n.z); cells.has(k) ? cells.get(k).push(n) : cells.set(k, [n]); }
 // 가까운 채집물만 올려 그린다. 멀어지면 자리를 내준다
-const VIEW = 40; let nodeAt = null;
+const VIEW = 40; let nodeAt = null, nodeZoom = 0, nodeCull = true; const nodeEye = new THREE.PerspectiveCamera(), nodeFr = new THREE.Frustum(), nodeBall = new THREE.Sphere();
+const camZoom = () => zoom * (cam.aspect < .8 ? 1.18 : 1) * (1 + .3 * sailZoom) * (1 + .4 * giantZoom);
 function refreshNodes(x, z) {
+  // 화면 밖의 채집물은 자리만 비워 둔다(cut). 4만큼 움직이거나 화면을 당기고 밀면 다시 고른다
+  const cull = nodeCull && playing; if (cull) { nodeZoom = camZoom() * (1 + cam.aspect); const zf = camZoom(); nodeEye.position.set(x, camAt.y + 21 * zf, z + 18.5 * zf); nodeEye.lookAt(x, camAt.y, z - .5); nodeEye.updateMatrixWorld(); nodeEye.matrixWorldInverse.copy(nodeEye.matrixWorld).invert(); nodeFr.setFromProjectionMatrix(mat4.multiplyMatrices(cam.projectionMatrix, nodeEye.matrixWorldInverse)); }
   nodeAt = { x, z }; const used = {}, L = landAt(x), P = joined && !pl.under ? ringOf(x, z, L) : null; for (const k in nodeMesh) used[k] = 0; for (const n of nodes) n.i = -1;
-  for (const n of nodes) if (n.hp > 0) { let dx = n.x - x, dz = n.z - z; n.ox = n.oz = 0; if (P && n.L !== L) { const p = ringOf(n.x, n.z, n.L); dx = p.x - P.x; dz = p.z - P.z; n.ox = x + dx - n.x; n.oz = z + dz - n.z; } if (Math.abs(dx) < VIEW && dz < 22 && -dz < VIEW + 14) { n.i = used[n.k]++; drawNode(n); } }
+  for (const n of nodes) if (n.hp > 0) { let dx = n.x - x, dz = n.z - z; n.ox = n.oz = 0; if (P && n.L !== L) { const p = ringOf(n.x, n.z, n.L); dx = p.x - P.x; dz = p.z - P.z; n.ox = x + dx - n.x; n.oz = z + dz - n.z; } if (Math.abs(dx) < VIEW && dz < 22 && -dz < VIEW + 14) { nodeBall.center.set(n.x + n.ox, n.y + 2.5, n.z + n.oz); nodeBall.radius = 9.5; if (n.cut = cull && !nodeFr.intersectsSphere(nodeBall)) continue; n.i = used[n.k]++; drawNode(n); } }
   for (const k in nodeMesh) for (const m of nodeMesh[k]) { m.count = used[k]; m.instanceMatrix.needsUpdate = true; }
 }
 function drawNode(n, shake = 0) {
-  if (n.i < 0) { if (n.hp > 0) nodeAt = null; return; }
+  if (n.i < 0) { if (n.hp > 0 && !n.cut) nodeAt = null; return; }
   const v = n.hp > 0 ? n.sc * (n.grow ?? 1) : 0;
   mat4.compose(V3(n.x + (n.ox || 0), n.y - .05, n.z + (n.oz || 0)), qt.setFromEuler(eul.set(shake, n.ry, shake * .6)), V3(v, v, v));
-  for (const m of nodeMesh[n.k]) { m.setMatrixAt(n.i, mat4); m.instanceMatrix.needsUpdate = true; }
+  for (const m of nodeMesh[n.k]) if (!m.isInk) { m.setMatrixAt(n.i, mat4); m.instanceMatrix.needsUpdate = true; }
 }
 function nearNodes(x, z, r) { const out = []; for (let i = Math.floor((x - r) / 5); i <= (x + r) / 5; i++) for (let j = Math.floor((z - r) / 5); j <= (z + r) / 5; j++) for (const n of cells.get(i + ',' + j) || []) if (n.hp > 0 && Math.hypot(n.x - x, n.z - z) < r) out.push(n); return out; }
 const lawn = [], turf = []; let lite = false;
@@ -63,7 +67,7 @@ growLawn(0, 77, (b, q, patchy, put, r, x, z) => {
 });
 // 그래픽 품질: 가볍게 하면 그림자와 풀을 줄이고 해상도를 낮춘다
 const ratio0 = ratio;
-function setLite(v, keep) { lite = v; ratio = v ? 1 : ratio0; sun.castShadow = !v; for (const m of lawn) m.count = v ? Math.ceil(m.full * .4) : m.full; resize(); if (keep) try { localStorage.setItem('gwangyaro.gfx', v ? 'lite' : 'full'); } catch { } }
+function setLite(v, keep) { lite = v; ratio = v ? 1 : ratio0; sun.castShadow = !v; for (const m of inks) m.visible = !v; for (const m of lawn) m.count = v ? Math.ceil(m.full * .4) : m.full; resize(); if (keep) try { localStorage.setItem('gwangyaro.gfx', v ? 'lite' : 'full'); } catch { } }
 let gfxSet = null; try { gfxSet = localStorage.getItem('gwangyaro.gfx'); } catch { } if (gfxSet === 'lite') setLite(true);
 // 떠다니는 꽃가루, 밤에는 반딧불
 const motes = (() => { const n = 70, g = new THREE.BufferGeometry(), r = rng(5); g.setAttribute('position', new THREE.Float32BufferAttribute([...Array(n * 3)].map(() => r()), 3)); const m = new THREE.Points(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { time: FX.time, at: { value: V3(0, 0, 0) }, col: { value: new THREE.Color() }, px: { value: 1 } }, vertexShader: 'uniform float time,px;uniform vec3 at;varying float a;void main(){vec3 p=position*vec3(34.,5.,30.)+vec3(sin(time*.5+position.x*40.)*1.4+time*.35,sin(time*.7+position.z*30.)*.6,cos(time*.4+position.y*50.)*1.2);p.xz=mod(p.xz-at.xz,vec2(34.,30.))+at.xz-vec2(17.,17.);p.y+=at.y+.4;a=.35+.65*pow(.5+.5*sin(time*1.8+position.x*90.),2.);vec4 v=viewMatrix*vec4(p,1.);gl_PointSize=px*110./-v.z;gl_Position=projectionMatrix*v;}', fragmentShader: 'uniform vec3 col;varying float a;void main(){float d=length(gl_PointCoord-.5);gl_FragColor=vec4(col,smoothstep(.5,0.,d)*a);\n#include <encodings_fragment>\n}' })); m.frustumCulled = false; scene.add(m); return m; })();
@@ -132,14 +136,14 @@ function hold() { pl.back.visible = !!S.gear.basket; const a = pl.act; show(fish
 
 // ---- 생물
 const beasts = [];
-const REGION = { crab: ['beach'], neck: ['field'], slate: ['field', 'shore', 'wood'], quill: ['wood', 'ash'], swell: ['ash'], horn: ['hill', 'field'], ...EAST_REGION }; BEAST_M.horn = HORN_M;
+const REGION = { crab: ['beach'], neck: ['field'], slate: ['field', 'shore', 'wood'], quill: ['wood', 'ash'], swell: ['ash'], horn: ['hill', 'field'], ...EAST_REGION };
 function place(e) {
   const roam = BEAST_LAND[e.k] === 5 ? 270 : 180;
   for (let i = 0; i < 500; i++) { const x = e.k === 'swell' ? ASH.x : (Math.random() - .5) * roam + landX(e.k), z = e.k === 'swell' ? ASH.z : (Math.random() - .5) * roam;
     if ((e.k === 'swell' || REGION[e.k].includes(biome(x, z))) && (!S || Math.hypot(x - pl.x, z - pl.z) > 26) && Math.hypot(x - spawn.x, z - spawn.z) > (e.k === 'crab' || e.k === 'neck' ? 6 : 34) && !(S && S.blds.some(b => Math.hypot(b.x - x, b.z - z) < 16))) { e.x = e.hx = x; e.z = e.hz = z; break; } }
   Object.assign(e, { hp: BEASTS[e.k].hp, dead: 0, st: 'idle', t: Math.random() * 3, dir: Math.random() * 6.28, mv: 0, mad: 0, gone: 0, hurt: 0 }); e.mesh.visible = true; e.mesh.rotation.z = 0;
 }
-for (const k in BEASTS) for (let i = 0; i < BEASTS[k].count; i++) { const e = { kind: 'beast', k, mesh: makeBeast(k) }; scene.add(e.mesh); beasts.push(e); if (k === 'neck') { e.halo = glow(0xffe08a, 1.3, .8); e.halo.position.set(0, 1.84, .62); e.mesh.head.add(e.halo); } }
+for (const k in BEASTS) for (let i = 0; i < BEASTS[k].count; i++) { const e = { kind: 'beast', k, mesh: makeBeast(k) }; scene.add(e.mesh); beasts.push(e); if (k === 'neck') { e.halo = glow(0xffe08a, 1.3, .8); lureAt(e.halo, e.mesh); e.mesh.head.add(e.halo); } }
 for (const e of beasts) if (e.k === 'horn') e.mesh.head.add(hornSail());
 setTimeout(() => { for (const e of beasts) if (e.halo) glows.add(e.halo); });
 const ringGeo = new THREE.RingGeometry(.86, 1, 40).rotateX(-Math.PI / 2), discGeo = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2);
@@ -271,7 +275,7 @@ const cropGeo = merge([-.8, 0, .8].flatMap(z => [-.8, -.1, .6].flatMap(x => [s(.
 const beam = (() => { const m = new THREE.Mesh(new THREE.CylinderGeometry(4.5, .5, 60, 12, 1, true).translate(0, 30, 0).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xfff1b8, transparent: true, opacity: .16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })); m.visible = false; scene.add(m); return m; })();
 function addMesh(b) {
   if (b.k === 'home') { const g = new THREE.Group(); g.position.set(b.x, 0, b.z); g.rotation.y = b.ry; b.kind = 'bld'; scene.add(g); bMesh.set(b, g); HOME.stand(b, g); return g; }
-  const g = new THREE.Group(), m = new THREE.Mesh(b.k === 'pen' ? penGeo(b) : b.k === 'levee' ? leveeGeo(b, geoOf('levee')) : geoOf(b.k), MAT); m.castShadow = m.receiveShadow = true; g.add(m); g.position.set(b.x, BUILDS[b.k].water ? 0 : height(b.x, b.z), b.z); g.rotation.y = b.ry;
+  const g = new THREE.Group(), m = new THREE.Mesh(b.k === 'pen' ? penGeo(b) : b.k === 'levee' ? leveeGeo(b, geoOf('levee')) : geoOf(b.k), MAT); m.castShadow = m.receiveShadow = true; g.add(inked(m)); g.position.set(b.x, BUILDS[b.k].water ? 0 : height(b.x, b.z), b.z); g.rotation.y = b.ry;
   if (b.k === 'fire' || b.k === 'kiln') { g.flame = new THREE.Mesh(flameGeo, flameMat); if (b.k === 'kiln') { g.flame.position.set(0, .3, 1.05); g.flame.scale.setScalar(.6); } g.add(g.flame); }
   if (b.k === 'fire' || b.k === 'kiln' || b.k === 'lamp') { const w = glow(0xffa04a, b.k === 'fire' ? 5 : 2.6, .55); w.position.set(b.k === 'lamp' ? .5 : 0, b.k === 'lamp' ? 1.7 : .8, b.k === 'kiln' ? 1.2 : 0); g.add(w); glows.add(w); }
   if (b.k === 'farm') { g.crop = new THREE.Mesh(cropGeo, MAT); g.crop.castShadow = true; g.add(g.crop); } b.kind = 'bld'; scene.add(g); bMesh.set(b, g); cropDraw(b); return g;
@@ -390,7 +394,7 @@ function step1(dt) {
   for (const b of S.blds) { if (b.grow != null && !(b.k === 'farm' && drowned(b)) && !frozenBld(b)) { const o = b.grow; b.grow += dt * (b.k === 'farm' ? cropRate() : 1); if (Math.floor(o / 20) !== Math.floor(b.grow / 20)) cropDraw(b); } const g = bMesh.get(b); if (g && g.scale.x < 1) g.scale.setScalar(Math.min(1, g.scale.x + dt * 3.2)); } S.x = pl.x; S.z = pl.z; if (pl.under) { const d = caveFront(pl.under); S.x = d.x; S.z = d.z; }
 }
 // 시각별 하늘: [시, 하늘색, 햇빛색, 햇빛, 주변광색, 주변광]
-const SKY = [[0, 0x1b2f55, 0x9dbcff, .6, 0x7090dd, .5], [4.6, 0x1b2f55, 0x9dbcff, .6, 0x7090dd, .5], [6, 0xf5b7a0, 0xffbf8a, 1.35, 0xe6dcf0, .62], [8, 0xa9dcdf, 0xffefd0, 1.75, 0xd8ecff, .72], [16, 0xa9dcdf, 0xffefd0, 1.75, 0xd8ecff, .72], [18.4, 0xf3a184, 0xff9f5c, 1.55, 0xe0d0ee, .6], [20, 0x2f3d6e, 0xa9b4ff, .62, 0x7f8fdd, .5], [24, 0x1b2f55, 0x9dbcff, .6, 0x7090dd, .5]];
+const SKY = [[0, 0x24407a, 0xa9c4ff, .5, 0x7f9ae8, .52], [4.6, 0x24407a, 0xa9c4ff, .5, 0x7f9ae8, .52], [6, 0xffc3a6, 0xffc48f, 1.05, 0xead8f4, .56], [8, 0xbfeaf0, 0xfff0cf, 1.28, 0xc4d4ff, .58], [16, 0xbfeaf0, 0xfff0cf, 1.28, 0xc4d4ff, .58], [18.4, 0xffb08c, 0xffa869, 1.16, 0xe6cdf0, .55], [20, 0x3a4c8c, 0xb4beff, .54, 0x8f9ce8, .52], [24, 0x24407a, 0xa9c4ff, .5, 0x7f9ae8, .52]];
 // 구르기: 몸을 웅크리고, 몸 한가운데를 축으로 바라보는 쪽을 향해 한 바퀴 구른다
 function rollPose(g) {
   g.rotation.order = 'YXZ'; g.rotation.x = 0; g.scale.setScalar(1); g.head.rotation.x = 0; g.hand.visible = !(pl.roll > 0); if (!(pl.roll > 0)) return;
@@ -403,17 +407,17 @@ const cA = new THREE.Color(), camAt = V3(0, 0, 0); let titleA = 0;
 function draw(dt) {
   const onTitle = !$('title').hidden, h = onTitle ? 17.6 : hour(); let i = 0; while (SKY[i + 1][0] < h) i++; const a = SKY[i], z = SKY[i + 1], k = (h - a[0]) / (z[0] - a[0]), mix = (t, n) => t.setHex(a[n]).lerp(cA.setHex(z[n]), k).convertSRGBToLinear();
   mix(scene.background, 1); scene.fog.color.copy(scene.background); mix(sun.color, 2); sun.intensity = lerp(a[3], z[3], k); mix(hemi.color, 4); hemi.intensity = lerp(a[5], z[5], k); weatherDraw(dt, onTitle); perilDraw(dt, onTitle); const U = water.material.uniforms; U.time.value = clock; U.fogC.value.copy(scene.background); U.lit.value.copy(sun.color).multiplyScalar(sun.intensity * .5).add(cA.copy(hemi.color).multiplyScalar(hemi.intensity * .5));
-  if (!nodeAt || Math.hypot(camAt.x - nodeAt.x, camAt.z - nodeAt.z) > 4) refreshNodes(camAt.x, camAt.z);
-  FX.time.value = clock; FX.rim.value.copy(sun.color).multiplyScalar(sun.intensity * .16).add(cA.copy(hemi.color).multiplyScalar(.06)); sky.position.copy(cam.position); sky.material.uniforms.lo.value.copy(scene.background); sky.material.uniforms.hi.value.copy(hemi.color).multiply(cA.setRGB(.16, .36, .55)).multiplyScalar(clamp(sun.intensity * .9, .12, 1.1)); sky.material.uniforms.sunC.value.copy(sun.color).multiplyScalar(sun.intensity * .6);
+  if (!nodeAt || Math.hypot(camAt.x - nodeAt.x, camAt.z - nodeAt.z) > 4 || playing && Math.abs(camZoom() * (1 + cam.aspect) / nodeZoom - 1) > .06) refreshNodes(camAt.x, camAt.z);
+  inkU.inkL.value = clamp(.25 + sun.intensity * .6, .3, 1); FX.time.value = clock; FX.rim.value.copy(sun.color).multiplyScalar(sun.intensity * .16).add(cA.copy(hemi.color).multiplyScalar(.06)); sky.position.copy(cam.position); sky.material.uniforms.lo.value.copy(scene.background); sky.material.uniforms.hi.value.copy(hemi.color).multiply(cA.setRGB(.16, .36, .55)).multiplyScalar(clamp(sun.intensity * .9, .12, 1.1)); sky.material.uniforms.sunC.value.copy(sun.color).multiplyScalar(sun.intensity * .6);
   HOME.draw(); const sy = seaAt(pl.x, pl.z), y1 = pl.under ? CAVE_Y : pl.climb ? pl.climb.y : pl.perch ? height(pl.perch.x, pl.perch.z) + DECK : Math.max(HOME.floorY(pl.x, pl.z, pl.lv), tide > 0 ? sy - 1.05 : frozenSea(pl.x, pl.z) ? 0 : -9), y = pl.fy = pl.fy == null || Math.abs(pl.fy - y1) > 3 ? y1 : lerp(pl.fy, y1, Math.min(1, dt * 16)), look = HOME.focus(), g = pl.mesh, night = isNight(); g.position.set(pl.x, pl.under ? y : Math.max(y, Math.min(0, sy) - .6), pl.z); let da = pl.dir - g.rotation.y; g.rotation.y += Math.atan2(Math.sin(da), Math.cos(da)) * Math.min(1, dt * 14); pose(g, clock, pl.mv); rollPose(g); g.visible = !(pl.hurt > 0 && Math.sin(clock * 50) > .3) && !(HOME.fixing?.b === pl.room?.b && HOME.fixing?.f < pl.lv);
   if (pl.swing > 0) { const q = pl.swing / .3; bendArm(g, 1, -2.2 * q - .3, -.35 - .6 * q); } else if (fish) bendArm(g, 1, -.3, -.6); if (pl.act?.type === 'butcher') kneel(g); else if (pl.torch.visible && !(pl.roll > 0)) bendArm(g, 0, -.5, -1); if (pl.act?.type !== 'butcher' && !(pl.roll > 0)) g.body.rotation.x = 0; armsDraw();
   if (ride) rideDraw(); boatDraw(dt); water.position.x = camAt.x; water.position.z = camAt.z;
-  if (playing) { camAt.lerp(cA.v = look ? V3(look.x, Math.max(0, height(look.x, look.z - 3)) + 1 + look.y, look.z) : V3(pl.x, (pl.under ? y : Math.max(0, sy, y)) + 1, pl.z + (ghost && BUILDS[ghost.k].water ? 7 : 0)), Math.min(1, dt * 7)); const zf = zoom * (cam.aspect < .8 ? 1.18 : 1) * (1 + .3 * sailZoom) * (1 + .4 * giantZoom); cam.position.set(camAt.x, camAt.y + 21 * zf, camAt.z + 18.5 * zf); cam.lookAt(camAt.x, camAt.y, camAt.z - .5); if (shakeX || shakeY) { cam.position.x += shakeX; cam.position.y += shakeY; } }
+  if (playing) { camAt.lerp(cA.v = look ? V3(look.x, Math.max(0, height(look.x, look.z - 3)) + 1 + look.y, look.z) : V3(pl.x, (pl.under ? y : Math.max(0, sy, y)) + 1, pl.z + (ghost && BUILDS[ghost.k].water ? 7 : 0)), Math.min(1, dt * 7)); const zf = camZoom(); cam.position.set(camAt.x, camAt.y + 21 * zf, camAt.z + 18.5 * zf); cam.lookAt(camAt.x, camAt.y, camAt.z - .5); if (shakeX || shakeY) { cam.position.x += shakeX; cam.position.y += shakeY; } }
   else if (!$('title').hidden) { titleA += dt * (still ? 0 : .02); camAt.set(pl.x, 1, pl.z); cam.position.set(pl.x + Math.sin(titleA) * 5 - 5, 4.6, pl.z + 15); cam.lookAt(pl.x + (cam.aspect > 1 ? -2 : 0), cam.aspect > 1 ? 5.2 : 4.4, pl.z - 10); }
   const zs = 24; sun.target.position.set(Math.round(camAt.x), 0, Math.round(camAt.z)); sun.position.set(sun.target.position.x - 20, 42, sun.target.position.z + zs - 6);
   const L = S.blds.filter(b => BUILDS[b.k].light).map(b => ({ x: b.x, z: b.z, y: b.k === 'home' ? 1.9 + (pl.room?.b === b ? pl.lv * 2.1 : 0) : b.k === 'lamp' ? 1.9 : b.k === 'light' || b.k === 'light2' || b.k === 'light3' || b.k === 'light4' || b.k === 'light5' ? 7 : b.k === 'stilt' ? 4 : b.k === 'censer' ? 1.9 : 1.1, d: dist(b, pl) })).filter(o => o.d < 40).sort((p, q) => p.d - q.d); if (night && S.dur.torch > 0) L.unshift({ x: pl.x + .4, z: pl.z + .3, y: 2.2 });
   if (night) petLamp(L);
-  const dark = clamp((1.2 - sun.intensity) * 1.8, 0, 1); lamps.forEach((l, i) => { const o = L[i]; l.intensity = o ? (.3 + dark * 2.6) * (1 + Math.sin(clock * 11 + i * 2) * .06) : 0; if (o) l.position.set(o.x, Math.max(0, height(o.x, o.z)) + o.y, o.z); });
+  const dark = clamp((.95 - sun.intensity) * 2.3, 0, 1); lamps.forEach((l, i) => { const o = L[i]; l.intensity = o ? (.3 + dark * 2.6) * (1 + Math.sin(clock * 11 + i * 2) * .06) : 0; if (o) l.position.set(o.x, Math.max(0, height(o.x, o.z)) + o.y, o.z); });
   for (const [b, m] of bMesh) if (m.flame) { const v = b.k === 'kiln' ? .6 : 1; m.flame.visible = !drowned(b); m.flame.scale.set(v * (1 + Math.sin(clock * 9 + b.id) * .1), v * (1.05 + Math.sin(clock * 13 + b.id) * .18), v); }
   const lh = S.lit && S.blds.find(b => b.k === 'light'); beam.visible = !!lh; if (lh) { beam.position.set(lh.x, height(lh.x, lh.z) + 7, lh.z); beam.rotation.set(0, clock * .5, 0); beam.material.opacity = .04 + dark * .16; }
   let wi = 0; for (const e of beasts) if (e.st === 'wind' && !e.dead && !e.gone && wi < 4) { const w = warn[wi++]; w.visible = true; w.position.set(e.ax, height(e.ax, e.az) + .12, e.az); w.scale.set(e.ar, 1, e.ar); w.f.scale.setScalar(clamp(1 - e.t / e.wt, .01, 1)); } while (wi < 4) warn[wi++].visible = false;
