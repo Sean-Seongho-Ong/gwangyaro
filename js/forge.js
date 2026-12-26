@@ -59,7 +59,7 @@ function struck(e, w, crit) {
   const d = BEASTS[e.k], big = d.boss || d.rad > 1.2, stun = ITEMS[w]?.stun || 0; if (crit && !still) hitStop = .06; if (e.dead) return;
   if (stun && Math.random() < stun * (d.boss ? .15 : big ? .28 : 1)) { if (e.st === 'wind') { e.st = 'rest'; e.t = .6; floatAt(e, '휘청!', 'good'); if (!still) hitStop = .08; } shove(e, big ? .5 : 1.3); } else if (crit && !big) shove(e, .45);
 }
-{ const craft0 = craft; craft = r => { const fresh = ITEMS[r.id].dmg && !(S.dur[r.id] > 0) && !craftBlock(r) && ['club', 'blade', 'tidespear'].includes(r.id); craft0(r); if (fresh) { S.weapon = r.id; hold(); } }; } // 새로 만든 무기는 바로 든다
+{ const craft0 = craft; craft = r => { const fresh = ITEMS[r.id].dmg && !(S.dur[r.id] > 0) && !craftBlock(r) && ['club', 'blade', 'tidespear', 'nightspear'].includes(r.id); craft0(r); if (fresh) { S.weapon = r.id; hold(); } }; } // 새로 만든 무기는 바로 든다
 // 손에 든 모습: 쌍칼은 왼손에도 하나 든다
 const GRIP = { club: [.72, .42], blade: [.7, .32], tidespear: [.72, .35] }; let offKnife, glint, side = 0;
 { const show0 = show; show = id => { const g = GRIP[id]; if (g && !held[id]) { held[id] = mesh(id === 'blade' ? FEATHER_KNIFE : ITEMS[id].m); held[id].scale.setScalar(g[0]); held[id].position.y = g[1]; held[id].visible = false; pl.mesh.hand.add(held[id]); if (id === 'blade') { offKnife = mesh(FEATHER_KNIFE); offKnife.scale.setScalar(.7); const h = new THREE.Group(); h.position.copy(pl.mesh.hand.position); h.rotation.x = 1.35; offKnife.position.y = .32; offKnife.rotation.y = Math.PI; h.add(offKnife); pl.mesh.arms[0].add(h); } } show0(id); }; }
@@ -79,11 +79,12 @@ function weather(t = S.t) {
   if (sky2.t === t) return sky2; const i = Math.floor(t / WX_LEN), s = t - i * WX_LEN, a = WX[wxKind(i - 1)], z = WX[wxKind(i)], wet = z[2] > a[2];
   sky2.t = t; sky2.kind = wxKind(i); sky2.c = lerp(a[1], z[1], wet ? smooth(0, 9, s) : smooth(3, 16, s)); sky2.r = lerp(a[2], z[2], wet ? smooth(5, 16, s) : smooth(0, 10, s)); return sky2;
 }
-const wxWord = () => WX[weather().kind][0], cropRate = () => 1 + .5 * smooth(.1, .5, weather().r);
+const wxWord = () => iced() ? weather().r > .4 ? '눈보라' : '눈' : WX[weather().kind][0], cropRate = () => 1 + .5 * smooth(.1, .5, weather().r);
 function rainTime(a, z) { let n = 0; for (let t = a; t < z; t += WX_LEN) { const e = Math.min(z, (Math.floor(t / WX_LEN) + 1) * WX_LEN); if (WX[wxKind(Math.floor(t / WX_LEN))][2]) n += e - t; t = e - WX_LEN; } return n; } // 자는 동안 내린 비
 let wxWas = null, wxFor = null, bolt = 9, flash = 0;
 function weatherStep(dt, fire) {
   const w = weather(), night = isNight(); if (wxFor !== S) { wxFor = S; wxWas = w.kind; }
+  if (iced()) { if (WX[w.kind][2] && w.kind !== wxWas) toast('눈보라가 몰아칩니다'); wxWas = w.kind; if (w.r > 0 && !fire && chilly(pl.x)) S.warm = Math.max(0, S.warm - dt * w.r * .5 * (S.gear.quilt ? .5 : 1)); return; }
   if (w.kind !== wxWas) { toast(w.kind === 'rain' ? wxWas === 'storm' ? '천둥이 잦아들고 비가 이어집니다' : '비가 내립니다. 불 곁에서 온기를 지키세요' : w.kind === 'storm' ? '천둥비가 몰아칩니다' : WX[wxWas][2] ? '비가 그쳤습니다' : w.kind === 'cloud' ? '구름이 몰려옵니다' : '하늘이 맑게 갰습니다'); wxWas = w.kind; dirty = true; }
   if (!(w.r > 0)) return;
   if (!fire) S.warm = Math.max(0, S.warm - dt * w.r * (night ? .5 : 3) * (S.gear.armor ? (night ? .5 : .78) : 1)); // 낮에는 저절로 데워지는 몫까지 식힌다

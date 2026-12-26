@@ -9,6 +9,7 @@ function noise(x, y) {
   return lerp(lerp(hash(i, j), hash(i + 1, j), u), lerp(hash(i, j + 1), hash(i + 1, j + 1), u), v);
 }
 const fbm = (x, y) => noise(x, y) * .55 + noise(x * 2.1 + 9, y * 2.1) * .3 + noise(x * 4.3, y * 4.3 + 5) * .15;
+const EAST = { x: 300, z: 0 }, MID = 150; // 바다 건너 두 번째 섬의 한가운데, 두 섬을 가르는 선
 const LAKE = { x: -24, z: 14 }, HILL = { x: 42, z: -8 }, ASH = { x: -8, z: -60 };
 function height(x, z) {
   const d = Math.hypot(x, z) / R + (fbm(x * .025 + 7, z * .025) - .5) * .42;
@@ -17,7 +18,7 @@ function height(x, z) {
   h = lerp(h, -2.6, smooth(17, 8, Math.hypot((x - LAKE.x) * .85, z - LAKE.z) + (fbm(x * .1, z * .1) - .5) * 7));
   return h;
 }
-const isLake = (x, z) => Math.hypot(x - LAKE.x, z - LAKE.z) < 26;
+const isLake = (x, z) => Math.hypot(x - LAKE.x, z - LAKE.z) < 26 || x > 1350 && Math.hypot(x - 2000, z) < 40; // 거울호수와 한별섬의 별못
 function biome(x, z, h = height(x, z)) {
   if (h < -.1) return isLake(x, z) ? 'lake' : 'sea';
   if (z < -38 + (fbm(x * .06, 3) - .5) * 16) return 'ash';
@@ -54,6 +55,7 @@ function film(q) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); return g;
 }
 function shape(q) {
+  if (q.k === 'g') return q.g.clone(); // 이미 합친 모델을 다시 끼워 넣는다
   if (q.k === 'l') return loft(q); if (q.k === 'f') return film(q);
   if (q.k === 'b') return new THREE.BoxGeometry(...q.a);
   if (q.k === 'c') { const [t, b, h, n] = q.a; return new THREE.CylinderGeometry(t, b, h, n > 6 ? n + 5 : n); }
@@ -76,11 +78,14 @@ function merge(parts, ao = 0) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); return g;
 }
 // 모든 재질이 함께 쓰는 값: 시간, 가장자리 빛, 주인공 위치(앞을 가리는 잎을 걷어 낸다)
-const FX = { time: { value: 0 }, rim: { value: new THREE.Color(.3, .4, .4) }, hero: { value: new THREE.Vector3(0, 0, -30) }, wind: { value: 1 } };
+const FX = { time: { value: 0 }, rim: { value: new THREE.Color(.3, .4, .4) }, hero: { value: new THREE.Vector3(0, 0, -30) }, wind: { value: 1 }, snow: { value: 0 } };
 const RIM = 'float rimF = pow(1. - saturate(dot(normalize(vViewPosition), normal)), 3.); outgoingLight += rim * rimF * (.35 + diffuseColor.rgb);\n';
-function patch(m, { sway = 0, soft = 0, veil = 0 } = {}) {
+function patch(m, { sway = 0, soft = 0, veil = 0, dry = 0, land = 0 } = {}) {
   m.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, FX); sh.vertexShader = 'uniform float time, wind;\n' + sh.vertexShader; sh.fragmentShader = 'uniform vec3 rim, hero;\n' + sh.fragmentShader;
+    Object.assign(sh.uniforms, FX); sh.vertexShader = 'uniform float time, wind;\n' + sh.vertexShader; sh.fragmentShader = 'uniform vec3 rim, hero; uniform float snow;\n' + sh.fragmentShader;
+    // 눈: 위를 보는 면에 쌓인다. 주인공 몸에는 쌓이지 않는다
+    if (!dry) sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      if (snow > .003) { float upN = dot(normalize(vNormal), viewMatrix[1].xyz), lum = dot(diffuseColor.rgb, vec3(.3, .6, .1)); float sn = snow * ${soft ? '.68' : land ? 'smoothstep(.3, .66, upN)' : 'smoothstep(.3, .75, upN) * step(1.25, distance(-vViewPosition, hero))'}; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.70, .79, .90) * (.86 + lum * .5), sn * .93); }`);
     if (sway) sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
       vec3 wp = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz + position * .3; float sw = max(0., position.y) * ${sway.toFixed(3)} * wind;
@@ -91,10 +96,10 @@ function patch(m, { sway = 0, soft = 0, veil = 0 } = {}) {
       { float vz = vViewPosition.z, hz = -hero.z; if (vz < hz - 1.2) { float r = distance(-vViewPosition.xy * hz / vz, hero.xy); if (r < 1.5 || (r < 2.5 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.) < 1.)) discard; } }`);
     if (!soft) sh.fragmentShader = sh.fragmentShader.replace('gl_FragColor = vec4( outgoingLight', RIM + 'gl_FragColor = vec4( outgoingLight');
   };
-  m.customProgramCacheKey = () => `k${sway}${soft}${veil}`; return m;
+  m.customProgramCacheKey = () => `k${sway}${soft}${veil}${dry}`; return m;
 }
 const phong = o => new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x0a0d0c, shininess: 18, ...o });
-const MAT = patch(phong()), TRUNK = patch(phong(), { veil: 1 });
+const MAT = patch(phong()), MAT_IN = patch(phong(), { dry: 1 }), TRUNK = patch(phong(), { veil: 1 });
 const canvasTex = (n, f) => { const c = document.createElement('canvas'); c.width = c.height = n; f(c.getContext('2d'), n); const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; return t; };
 const leafTex = canvasTex(128, (g, n) => { const r = rng(9); for (let i = 0; i < 46; i++) { const a = r() * 6.28, d = Math.sqrt(r()) * 44, v = 175 + i * 1.7; g.save(); g.translate(n / 2 + Math.cos(a) * d, n / 2 + Math.sin(a) * d); g.rotate(a + (r() - .5) * 1.4); g.fillStyle = `rgb(${v},${v},${v * .97})`; g.beginPath(); g.moveTo(-13, 0); g.quadraticCurveTo(0, -9, 15, 0); g.quadraticCurveTo(0, 9, -13, 0); g.fill(); g.restore(); } });
 const LEAF = patch(phong({ map: leafTex, alphaTest: .5, side: THREE.DoubleSide }), { sway: .02, soft: 1, veil: 1 }), LEAF_D = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafTex, alphaTest: .5 });
@@ -113,44 +118,52 @@ const mesh = (parts, shadow = true) => { const m = new THREE.Mesh(merge(parts), 
 const L = (c, path, o = {}) => ({ k: 'l', c, path, ...o }), F = (c, c2, pts) => ({ k: 'f', c, c2, pts }), rk = (r, c, top, x, y, z, sx = 1, sy = 1, sz = 1) => ({ k: 'r', a: [r], c, top, p: [x, y, z], s: [sx, sy, sz] });
 
 // ---- 지형: 생태 색을 이웃과 섞어 경계를 부드럽게 하고, 결 무늬와 구름 그림자를 입힌다
-const GN = 200, GS = SIZE / GN, groundCol = new Float32Array((GN + 1) ** 2 * 3);
-function groundAtCol(x, z) { const i = clamp(Math.round((x + SIZE / 2) / GS), 0, GN), j = clamp(Math.round((z + SIZE / 2) / GS), 0, GN), k = (j * (GN + 1) + i) * 3; return [groundCol[k], groundCol[k + 1], groundCol[k + 2]]; }
-function makeGround() {
-  const g = new THREE.PlaneGeometry(SIZE, SIZE, GN, GN).rotateX(-Math.PI / 2), p = g.attributes.position, W = GN + 1, raw = new Float32Array(W * W * 3), rock = lin(0x8b8578), wet = lin(0xb89a68);
-  for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), y = height(x, z); p.setY(i, y); raw.set(lin(GROUND[biome(x, z, y)]), i * 3); }
+const GN = 200, GS = SIZE / GN, westCol = new Float32Array((GN + 1) ** 2 * 3), eastCol = new Float32Array((GN + 1) ** 2 * 3);
+function groundAtCol(x, z) { const L = landAt(x), groundCol = [westCol, eastCol, flatCol, riftCol, ashCol, hubCol][L], n = LAND_N[L], w = LAND_S[L], i = clamp(Math.round((x - LAND_X[L] + w / 2) / w * n), 0, n), j = clamp(Math.round((z + w / 2) / w * n), 0, n), k = (j * (n + 1) + i) * 3; return [groundCol[k], groundCol[k + 1], groundCol[k + 2]]; }
+const lands = []; // 섬마다의 땅. 이웃 섬은 둥근 자리에 맞추어 멀리 보인다(voyage.js)
+function makeGround(ox = 0, groundCol = westCol) {
+  const SIZE = LAND_S[landAt(ox)], GN = LAND_N[landAt(ox)], hub = landAt(ox) === 5;
+  const g = new THREE.PlaneGeometry(SIZE, SIZE, GN, GN).rotateX(-Math.PI / 2), p = g.attributes.position, W = GN + 1, raw = new Float32Array(W * W * 3), red = ox === EAST.x, rock = lin(red ? 0x8f4630 : ox === FIRE.x ? 0x4a3834 : hub ? 0x74728c : 0x8b8578), band = lin(0xe0a070), wet = lin(red ? 0xa8664a : ox === RIFT.x ? 0x6f6a68 : ox === FIRE.x ? 0x3a363a : hub ? 0xa89c8c : ox ? 0x8a7a66 : 0xb89a68);
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i) + ox, z = p.getZ(i), y = height(x, z); p.setY(i, y); raw.set(lin(GROUND[biome(x, z, y)]), i * 3); }
   g.computeVertexNormals(); const nm = g.attributes.normal;
   for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
-    const o = j * W + i, x = p.getX(o), z = p.getZ(o), y = p.getY(o); let c = [0, 0, 0], n = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const q = clamp(j + b, 0, GN) * W + clamp(i + a, 0, GN), w = a || b ? 1 : 2; for (let k = 0; k < 3; k++) c[k] += raw[q * 3 + k] * w; n += w; }
-    const v = .8 + fbm(x * .07, z * .07) * .42; c = c.map(t => t / n * v); c = mix3(c, rock, smooth(.9, .74, nm.getY(o)) * .8); c = mix3(c, wet, smooth(.75, .15, y) * smooth(-1, .1, y) * .55); groundCol.set(c, o * 3);
+    const o = j * W + i, x = p.getX(o) + ox, z = p.getZ(o), y = p.getY(o); let c = [0, 0, 0], n = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const q = clamp(j + b, 0, GN) * W + clamp(i + a, 0, GN), w = a || b ? 1 : 2; for (let k = 0; k < 3; k++) c[k] += raw[q * 3 + k] * w; n += w; }
+    const v = .8 + fbm(x * .07, z * .07) * .42; c = c.map(t => t / n * v); c = mix3(c, rock, smooth(.9, .74, nm.getY(o)) * .8); if (red && y > 3.4) c = mix3(c, band, smooth(.35, .8, Math.sin(y * 4.2 + fbm(x * .1, z * .1) * 3)) * .55); c = mix3(c, wet, smooth(.75, .15, y) * smooth(-1, .1, y) * .55); groundCol.set(c, o * 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(groundCol, 3));
   const tex = canvasTex(256, (q, n) => { q.fillStyle = '#e9e9e4'; q.fillRect(0, 0, n, n); const r = rng(31); for (let i = 0; i < 2600; i++) { const v = 205 + r() * 50; q.fillStyle = `rgba(${v},${v},${v * .97},.5)`; const x = r() * n, y = r() * n, a = 1 + r() * 5; for (const dx of [0, -n, n]) for (const dy of [0, -n, n]) { q.beginPath(); q.ellipse(x + dx, y + dy, a, a * .55, r() * 3, 0, 7); q.fill(); } } });
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(34, 34);
-  const mt = patch(phong({ map: tex, specular: 0 })), base = mt.onBeforeCompile; mt.onBeforeCompile = sh => { base(sh); sh.fragmentShader = 'uniform float time;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n vec2 cu = vUv * .035 + time * .0011; float cl = sin(cu.x * 6.3 + sin(cu.y * 5.1) * 1.6) * sin(cu.y * 7.7 + sin(cu.x * 4.3) * 1.4); diffuseColor.rgb *= 1. - .2 * smoothstep(.1, .55, cl);'); }; mt.customProgramCacheKey = () => 'ground';
-  const m = new THREE.Mesh(g, mt); m.receiveShadow = true; return m;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(34 * SIZE / 230, 34 * SIZE / 230);
+  const mt = patch(phong({ map: tex, specular: 0 }), { land: 1 }), base = mt.onBeforeCompile; mt.onBeforeCompile = sh => { base(sh); sh.fragmentShader = 'uniform float time;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n vec2 cu = vUv * .035 + time * .0011; float cl = sin(cu.x * 6.3 + sin(cu.y * 5.1) * 1.6) * sin(cu.y * 7.7 + sin(cu.x * 4.3) * 1.4); diffuseColor.rgb *= 1. - .2 * smoothstep(.1, .55, cl);'); }; mt.customProgramCacheKey = () => 'ground';
+  const m = new THREE.Mesh(g, mt); m.position.x = ox; m.receiveShadow = true; return lands[landAt(ox)] = m;
 }
 
 // ---- 물: 깊이에 따라 색이 달라지고 물가에 거품이 인다
-function makeWater() {
-  const N = 256, d = new Uint8Array(N * N * 4);
+// 섬 하나의 물깊이를 그림으로 담는다
+function depthTex(ox = 0) {
+  const SIZE = LAND_S[landAt(ox)], N = 256, d = new Uint8Array(N * N * 4);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const h = height((i + .5) / N * SIZE - SIZE / 2, (j + .5) / N * SIZE - SIZE / 2), k = (j * N + i) * 4;
-    d[k] = clamp(-h / 6 * 255, 0, 255); d[k + 3] = 255;
+    const h = height(ox + (i + .5) / N * SIZE - SIZE / 2, (j + .5) / N * SIZE - SIZE / 2), k = (j * N + i) * 4;
+    d[k] = clamp(-h / 6 * 255, 0, 255); d[k + 1] = clamp(h / 6 * 255, 0, 255); d[k + 3] = 255; // 빨강은 물깊이, 초록은 땅 높이
   }
-  const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(700, 700).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-    transparent: true, uniforms: { tH: { value: t }, time: { value: 0 }, lit: { value: new THREE.Color(1, 1, 1) }, fogC: { value: new THREE.Color() } },
+  const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+}
+function makeWater() {
+  const t = depthTex(), m = new THREE.Mesh(new THREE.PlaneGeometry(700, 700).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+    transparent: true, uniforms: { tH: { value: t }, tE: { value: t }, east: { value: 0 }, ex: { value: EAST.x / SIZE }, es: { value: 1 }, off: { value: new THREE.Vector2(RP[0].x, RP[0].z) }, lvl: { value: 0 }, one: { value: 0 }, tO: { value: t }, dry: { value: [...Array(6)].map(() => new THREE.Vector3()) }, ice: { value: 0 }, hot: { value: [new THREE.Vector3(), new THREE.Vector3()] }, time: { value: 0 }, lit: { value: new THREE.Color(1, 1, 1) }, fogC: { value: new THREE.Color() } },
     vertexShader: 'varying vec3 w;varying float vz;void main(){w=(modelMatrix*vec4(position,1.)).xyz;vec4 p=viewMatrix*vec4(w,1.);vz=-p.z;gl_Position=projectionMatrix*p;}',
-    fragmentShader: `uniform sampler2D tH;uniform float time;uniform vec3 lit,fogC;varying vec3 w;varying float vz;
+    fragmentShader: `uniform sampler2D tH,tE,tO;uniform float time,east,ex,es,lvl,one;uniform vec2 off;uniform float ice;uniform vec3 hot[2];uniform vec3 dry[6];uniform vec3 lit,fogC;varying vec3 w;varying float vz;
+      vec2 h2(vec2 p){return fract(sin(vec2(dot(p,vec2(12.71,31.17)),dot(p,vec2(26.95,18.33))))*4375.85);}
+      float crack(vec2 p){vec2 n=floor(p),f=p-n,m=vec2(0.);float a=8.,b=8.;for(int j=-1;j<2;j++)for(int i=-1;i<2;i++){vec2 g=vec2(float(i),float(j)),r=g+h2(n+g)-f;float q=dot(r,r);if(q<a){a=q;m=r;}}for(int j=-1;j<2;j++)for(int i=-1;i<2;i++){vec2 g=vec2(float(i),float(j)),r=g+h2(n+g)-f,k=r-m;if(dot(k,k)>1e-4)b=min(b,dot(.5*(m+r),normalize(k)));}return b;}
       float web(vec2 p,float t){vec2 i=p;float c=1.;for(int n=0;n<3;n++){float k=t*(1.-3.5/float(n+1));i=p+vec2(cos(k-i.x)+sin(k+i.y),sin(k-i.y)+cos(k+i.x));c+=1./length(vec2(p.x/(sin(i.x+k)/.006),p.y/(cos(i.y+k)/.006)));}c/=3.;c=1.17-pow(c,1.4);return pow(abs(c),8.);}
-      void main(){vec2 u=w.xz/${SIZE}.+.5;float d=(u.x<0.||u.x>1.||u.y<0.||u.y>1.)?1.:texture2D(tH,u).r;vec2 q=mod(w.xz*.55,6.2832)-250.;
-      float cau=min(web(q,time*.55),1.);float swell=sin(w.x*.32+time*.7+sin(w.z*.21))*sin(w.z*.38-time*.5);
+      void main(){for(int i=0;i<6;i++)if(distance(w.xz,dry[i].xy)<dry[i].z)discard;vec2 u=w.xz/${SIZE}.+.5;float d=(u.x<0.||u.x>1.||u.y<0.||u.y>1.)?1.:texture2D(tH,u).r;vec2 ue=(u-.5-vec2(ex,0.))*es+.5;if(east>.5&&ue.x>0.&&ue.x<1.&&ue.y>0.&&ue.y<1.){vec2 t=texture2D(tE,ue).rg;d=clamp(t.r-t.g+lvl,0.,1.);}vec2 v=w.xz+off;if(one>.5){vec2 uo=v/960.+.5;d=1.;if(uo.x>0.&&uo.x<1.&&uo.y>0.&&uo.y<1.){vec2 t=texture2D(tO,uo).rg;d=clamp(t.r-t.g+lvl,0.,1.);}}vec2 q=mod(v*.55,6.2832)-250.;
+      float cau=min(web(q,time*.55),1.);float swell=sin(v.x*.32+time*.7+sin(v.y*.21))*sin(v.y*.38-time*.5);
       vec3 c=mix(vec3(.16,.60,.54),vec3(.035,.32,.40),smoothstep(.02,.35,d));c=mix(c,vec3(.012,.13,.24),smoothstep(.35,1.,d));
       c+=vec3(.55,.75,.62)*cau*mix(.34,.045,smoothstep(.03,.5,d));c*=1.+swell*.09;
-      float e=d*46.+sin(w.x*.8+w.z*.6)*.35+sin(w.x*2.3-w.z*1.7+time*.6)*.22;float wave=fract(time*.11+sin(w.x*.05+w.z*.04)*.3);
+      float e=d*46.+sin(v.x*.8+v.y*.6)*.35+sin(v.x*2.3-v.y*1.7+time*.6)*.22;float wave=fract(time*.11+sin(v.x*.05+v.y*.04)*.3);
       float f=smoothstep(1.25,.75,e)*.95+smoothstep(.55,.0,abs(e-1.6-(1.-wave)*3.2))*wave*(1.-wave)*2.6;f*=.72+.45*cau;
       c=mix(c,vec3(.86,.95,.92),clamp(f,0.,.95));
-      gl_FragColor=vec4(mix(c*lit,fogC,smoothstep(55.,125.,vz)),clamp(mix(.5,.97,smoothstep(0.,.42,d))+f*.4,0.,1.));
+      float ik=0.;if(ice>.003){ik=smoothstep(d-.02,d+.3,ice*1.4-.1);for(int i=0;i<2;i++)ik*=smoothstep(hot[i].z-1.,hot[i].z+1.,distance(w.xz,hot[i].xy));vec2 g=v*.16;float w1=sin(g.x*3.1+sin(g.y*2.3)*1.7)*sin(g.y*2.7+sin(g.x*1.9)*1.9),cr=1.-smoothstep(.015,.05,crack(v*.17+vec2(sin(v.y*.9),sin(v.x*.8))*.035)),cs=1.-smoothstep(.02,.07,crack(v*.55+7.));vec3 ic=mix(vec3(.40,.62,.74),vec3(.72,.83,.90),smoothstep(-.5,.7,w1));ic=mix(ic,vec3(.90,.96,1.),max(cr*.8,cs*.22));c=mix(c,ic*.92,ik);f=mix(f,1.,ik);}
+      gl_FragColor=vec4(mix(c*lit,fogC,smoothstep(55.,125.,vz)),ik>.5?1.:clamp(mix(.5,.97,smoothstep(0.,.42,d))+f*.4,0.,1.));
       #include <tonemapping_fragment>
       #include <encodings_fragment>
       }` }));
