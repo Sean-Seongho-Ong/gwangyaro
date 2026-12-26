@@ -96,13 +96,28 @@ function slots(bag, pre) {
   const l = Object.entries(bag).filter(([k]) => bagTab(k) === tabNow.bag); if (!l.length) return `<p>${tabNow.bag === '재료' ? '재료가' : '음식과 약이'} 없습니다.</p>`; const draw = l => `<div class="slots">${l.map(([k, n]) => slot(pre, k, n)).join('')}</div>`;
   return tabNow.bag !== '재료' || l.length < 7 ? draw(l) : Object.keys(STUFF).map(g => { const q = l.filter(([k]) => stuffOf(k) === g); return q.length ? `<h4>${g}</h4>${draw(q)}` : ''; }).join('');
 }
+// 옮기거나 버릴 개수. 물건을 고르면 전부로 시작하고, 가방에는 무게가 되는 만큼만 들어간다
+let bagN = 0;
+const heldN = (side, id) => Math.floor((side === 'inv' ? S.inv : S.stock)[id] || 0), roomN = id => ITEMS[id].w ? Math.max(0, Math.floor((cap() - weight()) / ITEMS[id].w + 1e-6)) : 1e9;
+const moveN = (side, id) => Math.min(bagN, heldN(side, id), side === 'stock' ? roomN(id) : 1e9);
+const moveWord = (side, id) => `${side === 'inv' ? '창고에' : '가방에'} ${moveN(side, id)}개 넣기`, tightWord = (side, id) => side === 'stock' && roomN(id) < bagN ? `가방에는 무게 때문에 ${roomN(id)}개까지만 더 들어갑니다.` : '';
+function qtyView(side, id, st) {
+  const max = heldN(side, id); if (!max) return ''; bagN = clamp(Math.floor(bagN) || max, 1, max);
+  return `<div class="qty"><button data-a="qty:-1" aria-label="하나 줄이기">−</button><input type="number" inputmode="numeric" id="qtyn" min="1" max="${max}" value="${bagN}" aria-label="개수"><button data-a="qty:1" aria-label="하나 늘리기">+</button><input type="range" id="qtyr" min="1" max="${max}" value="${bagN}" aria-label="개수 조절"${max < 2 ? ' disabled' : ''}></div>
+    <div class="qty">${[['1개', 1], ['10개', 10], ['절반', Math.ceil(max / 2)], ['전부', max]].filter(([, n], i) => n <= max && (i !== 0 && i !== 1 || max > n)).map(([t, n]) => `<button data-a="qtyset:${n}">${t}</button>`).join('')}</div>
+    <div class="qty">${st ? `<button class="go" id="qtym" data-a="move:${side}:${id}"${moveN(side, id) ? '' : ' disabled'}>${moveWord(side, id)}</button>` : ''}<button id="qtyd" data-a="drop:${side}:${id}">${bagN}개 버리기</button></div><small class="tight" id="qtyt">${st ? tightWord(side, id) : ''}</small>`;
+}
+function setQty(n, from) { // 창을 다시 그리지 않고 숫자만 바꾼다. 끌거나 적는 동안에도 끊기지 않는다
+  const [side, id] = (bagSel || '').split(':'); if (!$('qtyn') || !ITEMS[id]) return; bagN = clamp(Math.floor(n) || 1, 1, heldN(side, id)); if (from !== 'qtyn') $('qtyn').value = bagN; if (from !== 'qtyr') $('qtyr').value = bagN;
+  if ($('qtym')) { text('qtym', moveWord(side, id)); $('qtym').disabled = !moveN(side, id); text('qtyt', tightWord(side, id)); } delete $('qtyd').dataset.sure; text('qtyd', `${bagN}개 버리기`);
+}
 const VIEWS = {
   bag() {
     const st = storeNear(), tools = Object.keys(S.dur), gear = Object.keys(S.gear), [side, id] = (bagSel || '').split(':'), it = ITEMS[id], bag = side === 'inv' ? S.inv : S.stock, on = it && bag[id];
     const fx = it && [it.food && `포만감 +${it.food}`, it.heal && `체력 +${it.heal}`, it.cure && `독기 -${it.cure}`, it.sick && '날로 먹으면 체력이 줄어듭니다'].filter(Boolean).join(', ');
     if (tabNow.bag === '장비') return `<div class="tools">${[...tools.map(k => `<div${ITEMS[k].dmg ? ' class="arm"' : ''}>${img(k)}<span>${armName(k)}<em><u style="width:${Math.min(100, S.dur[k] / (ITEMS[k].dmg ? maxDur(k) : ITEMS[k].dur) * 100)}%"></u></em></span>${ITEMS[k].dmg ? `<button class="wield" data-a="wield:${k}" aria-pressed="${S.weapon === k}">${S.weapon === k ? '들고 있음' : '들기'}</button><button class="wield" data-a="forge:${k}" aria-label="${ITEMS[k].n} 벼리기">벼리기</button>` : ''}</div>`), ...gear.map(k => `<div>${img(k)}<span>${ITEMS[k].n} (착용 중)</span></div>`)].join('') || '<p>아직 장비가 없습니다.</p>'}</div>`;
     if (tabNow.bag === '숙련') return `<div class="tools">${Object.keys(SKILLS).map(k => `<div><span>${SKILLS[k]} ${S.sk[k].l}레벨<em><u style="width:${S.sk[k].l >= 10 ? 100 : Math.min(100, S.sk[k].x / (20 + S.sk[k].l * 22) * 100)}%"></u></em></span></div>`).join('')}</div>`;
-    return `<div class="detail">${on ? `${img(id)}<p><b>${it.n}</b><br>${fx || (USES[id] || '제작 재료입니다.')}<br><small>가방 ${S.inv[id] || 0}개${HOME.has('store') ? `, 창고 ${S.stock[id] || 0}개` : ''}, 한 개 무게 ${it.w}</small></p><div>${side === 'inv' && (it.food || it.heal) ? `<button class="go" data-a="eat:${id}">${it.food ? '먹기' : '바르기'}</button>` : ''}${st ? `<button data-a="move:${side}:${id}">${side === 'inv' ? '창고에 넣기' : '가방에 넣기'}</button>` : side === 'inv' ? `<button data-a="drop:${id}">10개 버리기</button>` : ''}</div>` : '<p>물건을 누르면 쓰임새가 나옵니다.</p>'}</div>
+    return `<div class="detail">${on ? `${img(id)}<p><b>${it.n}</b><br>${fx || (USES[id] || '제작 재료입니다.')}<br><small>가방 ${S.inv[id] || 0}개${HOME.has('store') ? `, 창고 ${S.stock[id] || 0}개` : ''}, 한 개 무게 ${it.w}</small></p><div>${side === 'inv' && (it.food || it.heal) ? `<button class="go" data-a="eat:${id}">${it.food ? '먹기' : '바르기'}</button>` : ''}</div>${side === 'inv' || st ? qtyView(side, id, st) : ''}` : '<p>물건을 누르면 쓰임새가 나옵니다.</p>'}</div>
     <h3>가방 <small${weight() > cap() ? ' class="over"' : ''}>무게 ${+weight().toFixed(1)} / ${cap()}</small></h3>${slots(S.inv, 'inv')}
     ${st ? `<h3>창고 <button data-a="allin">재료 모두 넣기</button></h3>${slots(S.stock, 'stock')}${S.blds.some(b => b.k === 'store' && dist(b, pl) < 22) ? '<button data-a="fix" data-k="store">창고 살펴보기</button>' : ''}${pl.under ? '<button data-a="den">저장고 옮기기, 허물기</button>' : ''}` : HOME.has('store') ? '<p class="mute">창고 가까이 가면 물건을 옮길 수 있습니다.</p>' : ''}`;
   },
@@ -133,8 +148,11 @@ function card(pic, n, d, need, a, why, go, aim) { return `<article class="${why 
 const enc = t => btoa(String.fromCharCode(...new TextEncoder().encode(t))), dec = t => new TextDecoder().decode(Uint8Array.from(atob(t.trim()), c => c.charCodeAt(0)));
 $('sbody').addEventListener('click', e => {
   const b = e.target.closest('[data-a]'); if (!b) return; const [a, x, y] = b.dataset.a.split(':');
-  if (a === 'inv' || a === 'stock') bagSel = `${a}:${x}`; else if (a === 'eat') eat(x); else if (a === 'wield') equip(x); else if (a === 'up') upgrade(x); else if (a === 'forge') return x === 'back' ? sheet('craft', stationNear('bench') ? 'bench' : null) : sheet('forge', x); else if (a === 'drop') { S.inv[x] -= Math.min(10, S.inv[x]); if (!S.inv[x]) delete S.inv[x]; }
-  else if (a === 'move') { const f = x === 'inv' ? S.inv : S.stock, t = x === 'inv' ? S.stock : S.inv; let n = f[y] || 0; if (x === 'stock') n = Math.min(n, Math.floor((cap() - weight()) / ITEMS[y].w)); if (n > 0) { t[y] = (t[y] || 0) + n; f[y] -= n; if (!f[y]) delete f[y]; } else toast('가방이 가득 찼습니다'); bagSel = null; }
+  if (a === 'inv' || a === 'stock') { bagSel = `${a}:${x}`; bagN = 0; $('sbody').scrollTop = 0; /* 개수를 정하는 칸이 맨 위에 있다 */ } else if (a === 'qty') return setQty(bagN + +x); else if (a === 'qtyset') return setQty(+x); else if (a === 'eat') eat(x); else if (a === 'wield') equip(x); else if (a === 'up') upgrade(x); else if (a === 'forge') return x === 'back' ? sheet('craft', stationNear('bench') ? 'bench' : null) : sheet('forge', x); else if (a === 'drop') {
+    const n = Math.min(bagN, heldN(x, y)), f = x === 'inv' ? S.inv : S.stock; if (n < 1) return; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = `한 번 더 누르면 ${n}개를 버립니다`; return; }
+    f[y] -= n; if (!(f[y] > 0)) { delete f[y]; bagSel = null; } bagN = 0; toast(`${ITEMS[y].n} ${n}개를 버렸습니다`);
+  }
+  else if (a === 'move') { const n = moveN(x, y), f = x === 'inv' ? S.inv : S.stock, t = x === 'inv' ? S.stock : S.inv; if (n > 0) { t[y] = (t[y] || 0) + n; f[y] -= n; if (!(f[y] > 0)) { delete f[y]; bagSel = null; } bagN = 0; } else toast('가방이 가득 찼습니다'); }
   else if (a === 'allin') { for (const k in S.inv) if (!['grilled', 'grillfish', 'stew', 'melonsoup', 'melon', 'salve', 'antidote', 'arrow', 'bait'].includes(k)) { S.stock[k] = (S.stock[k] || 0) + S.inv[k]; delete S.inv[k]; } bagSel = null; }
   else if (a === 'craft') craft(RECIPES[x]); else if (a === 'place') return startBuild(x); else if (a === 'callboat') return callBoat(); else if (a === 'role') S.folk[x].role = y; else if (a === 'fix') { const o = S.blds.filter(o => o.k === (b.dataset.k || openArg)).sort((p, q) => dist(p, pl) - dist(q, pl))[0]; if (o) return sheet('bld', o); } else if (a === 'demo') { if (b.dataset.sure) return demolish(openArg); b.dataset.sure = 1; b.textContent = '한 번 더 누르면 허뭅니다'; return; }
   else if (a === 'den') return sheet('cave', pl.under); else if (a === 'join') return HOME.open(HOME.joinable(openArg), openArg); else if (a === 'renew') { const o = openArg; sheet(null); return HOME.renew(o); }
@@ -162,4 +180,5 @@ window.claude?.hot?.snapshot(() => playing ? { s: dump() } : {}); const resume =
 $('load').remove(); requestAnimationFrame(frame);
 // 설치형 웹앱(PWA): 자체 주소에 올렸을 때만 오프라인 저장을 켠다
 if ('serviceWorker' in navigator && location.hostname.endsWith('github.io')) navigator.serviceWorker.register('sw.js').catch(() => { });
-$('sbody').addEventListener('input', e => { if (e.target.id !== 'musicv') return; setMusic(e.target.value / 100); text('musicn', MU.vol ? e.target.value : '끔'); });
+$('sbody').addEventListener('input', e => { if (/^qty[nr]$/.test(e.target.id)) return setQty(+e.target.value, e.target.id); if (e.target.id !== 'musicv') return; setMusic(e.target.value / 100); text('musicn', MU.vol ? e.target.value : '끔'); });
+$('sbody').addEventListener('change', e => { if (e.target.id === 'qtyn') setQty(+e.target.value); }); // 빈칸이나 넘치는 수를 적으면 맞는 수로 고친다
